@@ -5,8 +5,10 @@ consumer needs ARINC-653-style windows.
 
 RTMux currently uses fixed-priority scheduling, priority inheritance on
 synchronous IPC, tickless idle, and measured QEMU/reference-host budgets. The standing
-non-goal still applies: no EDF or `SCHED_DEADLINE` work before the
-fixed-priority baseline has hardware evidence. A time-slice capability would be a
+non-goal, except as the section QEMU-only EDF prototype below allows: no EDF
+or `SCHED_DEADLINE` work may claim hard real-time behavior, hardware latency
+or deployment readiness before the fixed-priority baseline has hardware
+evidence. A time-slice capability would be a
 scheduling-authority mechanism, not a small extension of endpoint capability
 checks.
 
@@ -40,3 +42,26 @@ fixed-priority IPC/PI rows in `docs/rt-budgets.md`.
 Revisit trigger: a documented safety-runtime workload with at least two temporal
 partitions and a required isolation budget that fixed-priority plus PI cannot
 state or test.
+
+## QEMU-only EDF prototype
+
+The RTMux owner permits an EDF prototype before hardware evidence exists, under
+these conditions. Every claim outside them still falls under the non-goal
+above, and this section is not a revisit trigger for temporal partitions.
+
+- Opt-in: `CONFIG_SCHED_EDF`, default `n` and set by no file under `configs/`.
+  With it off, the EDF policy is rejected with `EINVAL`, and `make check-rt`
+  and `make check-rt-budgets` pass unchanged.
+- Scope: partitioned EDF on at most 4 harts; each reservation is pinned to one
+  hart, admitted against that hart alone, and never migrated or stolen.
+  Implicit deadlines, periodic release, no reclaim, no IPC inside a job, no
+  LKL.
+- Platform: QEMU `virt`, single-threaded TCG, `-icount shift=N,sleep=off`,
+  `-rtc clock=vm` with a fixed base; every `rt-budget` block the prototype adds
+  is `qemu-only` and names the shift.
+- Claims: schedule order, admission results, and budget accounting and
+  enforcement in instruction-count time, as recorded in `docs/edf-design.md`
+  and `docs/evidence/edf-qemu.md`; nothing about hard real-time behavior, WCET
+  or hardware.
+- Rollback: disable `CONFIG_SCHED_EDF`. If the prototype is reverted, this
+  section goes with it.

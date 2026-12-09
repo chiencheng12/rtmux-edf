@@ -306,10 +306,28 @@ if [[ -n "${EMU_TCG_TB_SIZE:-}" ]]; then
     fi
     tcg_opts=",tb-size=${EMU_TCG_TB_SIZE}"
 fi
+# EMU_RTC_BASE=<YYYY-MM-DDTHH:MM:SS> sets the RTC's starting date. Under
+# EMU_ICOUNT it defaults to 2027-01-01T00:00:00, so the wall-clock date the
+# guest reads at boot, and every log line derived from it, is the same on
+# every run; without a fixed base, instruction counts can differ between runs.
+rtc_opts=
+if [[ -n "${EMU_ICOUNT:-}" ]]; then
+    EMU_RTC_BASE="${EMU_RTC_BASE:-2027-01-01T00:00:00}"
+fi
+if [[ -n "${EMU_RTC_BASE:-}" ]]; then
+    if [[ ! "$EMU_RTC_BASE" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}$ ]]; then
+        echo "EMU_RTC_BASE must be YYYY-MM-DDTHH:MM:SS" >&2
+        exit 1
+    fi
+    rtc_opts=",base=${EMU_RTC_BASE}"
+fi
 if [[ -n "${EMU_ICOUNT:-}" ]]; then
     add_qemu_opts -accel "tcg,thread=single${tcg_opts}" \
-        -icount "shift=${EMU_ICOUNT},sleep=off" -rtc clock=vm
+        -icount "shift=${EMU_ICOUNT},sleep=off" -rtc "clock=vm${rtc_opts}"
 else
+    if [[ -n "$rtc_opts" ]]; then
+        add_qemu_opts -rtc "base=${EMU_RTC_BASE}"
+    fi
     # One host thread per hart, for SMP debugging.
     add_qemu_opts -accel "tcg,thread=multi${tcg_opts}"
 fi
