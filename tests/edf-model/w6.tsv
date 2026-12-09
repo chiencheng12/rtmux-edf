@@ -1,0 +1,6 @@
+# W6: the four tasks of W1 and W2, unpinned; first-fit decreasing must place them as W5
+# name	C	T	D	offset	policy	priority	overrun	hart
+w1a	20	50	50	0	edf	0	-	any
+w1b	40	70	70	0	edf	0	-	any
+w2a	30	60	60	0	edf	0	-	any
+w2b	40	90	90	0	edf	0	-	any

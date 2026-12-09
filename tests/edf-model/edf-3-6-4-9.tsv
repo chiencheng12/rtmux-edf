@@ -1,0 +1,4 @@
+# (3,6),(4,9) under EDF
+# name	C	T	D	offset	policy	priority	overrun	hart
+t1	3	6	6	0	edf	0	-	0
+t2	4	9	9	0	edf	0	-	0

@@ -1,0 +1,4 @@
+# (3,5),(4,7): utilization 41/35, admission must reject
+# name	C	T	D	offset	policy	priority	overrun	hart
+t1	3	5	5	0	edf	0	-	0
+t2	4	7	7	0	edf	0	-	0

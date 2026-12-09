@@ -1,0 +1,5 @@
+# W7: three copies of (30,50) on 2 harts; total 1.8 but no partition exists
+# name	C	T	D	offset	policy	priority	overrun	hart
+w7a	30	50	50	0	edf	0	-	any
+w7b	30	50	50	0	edf	0	-	any
+w7c	30	50	50	0	edf	0	-	any

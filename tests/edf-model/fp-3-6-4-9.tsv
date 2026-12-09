@@ -1,0 +1,4 @@
+# (3,6),(4,9) under rate-monotonic fixed priority
+# name	C	T	D	offset	policy	priority	overrun	hart
+t1	3	6	6	0	fp	60	-	0
+t2	4	9	9	0	fp	59	-	0

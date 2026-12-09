@@ -1,0 +1,6 @@
+# W5: W1 pinned to hart 0, W2 pinned to hart 1
+# name	C	T	D	offset	policy	priority	overrun	hart
+w1a	20	50	50	0	edf	0	-	0
+w1b	40	70	70	0	edf	0	-	0
+w2a	30	60	60	0	edf	0	-	1
+w2b	40	90	90	0	edf	0	-	1

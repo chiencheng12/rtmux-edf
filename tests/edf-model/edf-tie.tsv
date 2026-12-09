@@ -1,0 +1,4 @@
+# (2,4),(2,4) with equal offsets: the lower task index runs first
+# name	C	T	D	offset	policy	priority	overrun	hart
+t1	2	4	4	0	edf	0	-	0
+t2	2	4	4	0	edf	0	-	0

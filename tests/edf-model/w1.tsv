@@ -1,0 +1,4 @@
+# W1 (ms): (20,50),(40,70)
+# name	C	T	D	offset	policy	priority	overrun	hart
+w1a	20	50	50	0	edf	0	-	0
+w1b	40	70	70	0	edf	0	-	0
