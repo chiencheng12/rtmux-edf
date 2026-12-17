@@ -43,7 +43,13 @@ t=<int> hart=<h> ev=<release|run|preempt|complete|miss|deplete|throttle> task=<n
 - Jobs are numbered from 1 per task.
 - Ties go to the lower task index, then the earlier release.
 - A job that exhausts its budget prints `deplete` and then `throttle` at the
-  same time; it does not run again until its next release.
+  same time; it does not run again until its next release, and reaching its
+  deadline produces no `miss` event (it was already reported as a throttle).
+- At equal times events are ordered deadline (`miss`), then exhaustion
+  (`deplete`, `throttle`), then `release`, then `complete`. A job whose
+  execution ends at t meets a deadline at t: it prints `complete` at t and
+  no `miss`. (Under fixed priority, (2,5),(4,7) has 10 jobs that end exactly
+  at their deadline; the expected 10 misses count them as met.)
 - If admission fails (per hart, sum of C/T > 1, or no first-fit decreasing
   placement exists), the model prints no events, writes one line
   `reject hart=<h|any> reason=<text>` and exits with status 3.

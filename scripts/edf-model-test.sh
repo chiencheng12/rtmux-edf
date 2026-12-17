@@ -135,6 +135,7 @@ check_format overrun
 expect_count overrun ' ev=throttle task=t1 ' 70
 expect_count overrun ' ev=deplete task=t1 ' 70
 expect_count overrun ' ev=complete task=t1 ' 0
+expect_count overrun ' ev=miss task=t1 ' 0
 expect_count overrun ' ev=miss task=t2 ' 0
 expect_count overrun ' ev=throttle task=t2 ' 0
 
