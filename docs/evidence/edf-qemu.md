@@ -45,10 +45,18 @@ qemu-system-riscv64 -no-user-config -nodefaults -machine virt,graphics=off \
 
 `E(s, m)` changes only `shift=s` and `-smp m`.
 
-## Open items
+## Host clock
 
-- `make check-emu-headless`: `scripts/emu-headless-test.sh` and the hunt-hang
-  artifact check pass; `tests/qemu-regress/shutdown.sh` fails at its
-  late-query case (`grep: late-queries: No such file or directory`). It fails
-  the same way on the unmodified `6485811` tree on this host, so it is not
-  caused by the Task A changes; cause not yet found.
+The host wall clock must be synchronized and must not step during a run.
+The runner's timeouts use wall-clock seconds, so a clock that jumps makes
+`tests/qemu-regress/shutdown.sh` fail at random. On this host the Windows
+clock was 244 s fast with the Windows Time service stopped; WSL followed it
+while its own NTP client pulled it back, so the WSL clock stepped by about
+240 s in both directions, and the shutdown test failed 3 of 5 runs on the
+unmodified `6485811` tree. After the Windows clock was synchronized, it
+passed 5 of 5 runs.
+
+## Task A acceptance
+
+`make check-emu-headless` passes: `emu-headless-test`, the hunt-hang
+artifact selection, and all four `tests/qemu-regress/shutdown.sh` cases.
