@@ -47,6 +47,9 @@ static void prescan_long_opts(int *argc, char **argv)
         } else if (!strcmp(argv[src], "--disable-timer")) {
             kopt.disable_timer = true;
             /* Skip this arg — don't copy to dst */
+        } else if (!strcmp(argv[src], "--log-rearm")) {
+            kopt.log_rearm = true;
+            /* Skip this arg — don't copy to dst */
         } else {
             argv[dst++] = argv[src];
         }

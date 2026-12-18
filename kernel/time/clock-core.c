@@ -151,6 +151,11 @@ const struct sigevent *clock_handler(void *dummy, int id)
     if (in_kernel_context())
         return NULL;
 
+    /* --log-rearm: print this hart's overdue re-arms here, outside any kernel
+     * call, rather than from the re-arm itself.
+     */
+    arch_timer_rearm_log_flush();
+
 #if defined(CONFIG_COUNT_CYCLES)
     CONFIG_COUNT_CYCLES(qtp->timer_load, &cycles);
 #endif

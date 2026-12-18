@@ -41,6 +41,7 @@ struct kernel_options {
     int align_fault;           /* default 0 (silent)  */
     bool auto_trace;           /* -T  auto-start kernel tracing */
     bool disable_timer;        /* --disable-timer  hard-off the S-mode timer */
+    bool log_rearm;            /* --log-rearm  log each overdue timer re-arm */
     unsigned max_fds;          /* -F <count>          */
     unsigned fd_close_timeout; /* not wired (was -T)  */
     unsigned priv_prio;        /* -Z <priority>       */
@@ -67,6 +68,7 @@ extern struct kernel_options kopt;
         .align_fault = 0,                             \
         .auto_trace = 0,                              \
         .disable_timer = 0,                           \
+        .log_rearm = 0,                               \
         .max_fds = 1000,                              \
         .fd_close_timeout = 30,                       \
         .priv_prio = RTMUX_PRIO_USER_MAX_DEFAULT + 1, \

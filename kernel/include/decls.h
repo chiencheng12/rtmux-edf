@@ -530,6 +530,7 @@ int pa_ram_contains(paddr_t start, paddr_t len);
 int arch_timer_reload(systime_t *);
 int arch_timer_load(systime_t *);
 uint64_t arch_timer_now_ns(systime_t *);
+void arch_timer_rearm_log_flush(void);
 
 #endif /* KERNEL_INTERNAL */
 

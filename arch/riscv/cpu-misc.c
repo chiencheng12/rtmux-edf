@@ -1245,6 +1245,81 @@ extern volatile uint8_t timer_backlog;
  */
 #define IDLE_MAX_SLEEP_NS 50000000ULL
 
+/* --log-rearm: one line per re-arm that falls back to TIMER_BACKLOG_DELTA_NS
+ * (an idle hart whose deadline already passed, or the boot hart's fire-cap
+ * backlog), to locate host-visible timing in the rt-check window (EDF Task B).
+ * The ordinary tick, whose deadline is always just due at the re-arm, is not
+ * logged. A console write costs hundreds of
+ * microseconds, so the re-arm only stores a record in its own hart's ring and
+ * clock_handler() prints the ring once that hart is outside any kernel call.
+ * Writer and reader are the owning hart with interrupts disabled, so the ring
+ * needs no lock. A full ring counts the records it drops. Off by default; then
+ * the cost is one flag test per re-arm and per tick.
+ */
+#define REARM_LOG_SLOTS 32
+
+enum rearm_kind {
+    REARM_IDLE_OVERDUE, /* idle hart, composite deadline already passed */
+    REARM_BACKLOG,      /* boot hart, fire cap left due timers behind */
+};
+
+struct rearm_rec {
+    uint64_t now;
+    uint64_t next;
+    uint64_t delta_ns;
+    enum rearm_kind kind;
+};
+
+static struct {
+    struct rearm_rec rec[REARM_LOG_SLOTS];
+    unsigned head; /* records stored */
+    unsigned tail; /* records printed */
+    unsigned long dropped;
+} rearm_log[CONFIG_PROCESSORS_MAX];
+
+static void rearm_log_note(enum rearm_kind kind,
+                           uint64_t now,
+                           uint64_t next,
+                           uint64_t delta_ns)
+{
+    unsigned cpu = get_cpunum();
+
+    if (rearm_log[cpu].head - rearm_log[cpu].tail >= REARM_LOG_SLOTS) {
+        rearm_log[cpu].dropped++;
+        return;
+    }
+    rearm_log[cpu].rec[rearm_log[cpu].head % REARM_LOG_SLOTS] =
+        (struct rearm_rec) {now, next, delta_ns, kind};
+    rearm_log[cpu].head++;
+}
+
+void arch_timer_rearm_log_flush(void)
+{
+    static const char *const kind_name[] = {
+        [REARM_IDLE_OVERDUE] = "idle-overdue",
+        [REARM_BACKLOG] = "backlog",
+    };
+    unsigned cpu = get_cpunum();
+
+    if (!kopt.log_rearm)
+        return;
+    while (rearm_log[cpu].tail != rearm_log[cpu].head) {
+        const struct rearm_rec *r =
+            &rearm_log[cpu].rec[rearm_log[cpu].tail % REARM_LOG_SLOTS];
+
+        kprintf("[rearm] cpu=%u kind=%s now=%lu next=%lu late=%lu delta=%lu\n",
+                cpu, kind_name[r->kind], (unsigned long) r->now,
+                (unsigned long) r->next,
+                (unsigned long) (r->now > r->next ? r->now - r->next : 0),
+                (unsigned long) r->delta_ns);
+        rearm_log[cpu].tail++;
+    }
+    if (rearm_log[cpu].dropped) {
+        kprintf("[rearm] cpu=%u dropped=%lu\n", cpu, rearm_log[cpu].dropped);
+        rearm_log[cpu].dropped = 0;
+    }
+}
+
 static void arch_timer_program_next(struct qtime_entry *qtp, int idle)
 {
     uint64_t delta_ns = qtp->nsec_inc;
@@ -1275,6 +1350,8 @@ static void arch_timer_program_next(struct qtime_entry *qtp, int idle)
          * below: the idle hart wakes promptly to service it without spinning.
          */
         delta_ns = next > now ? next - now : TIMER_BACKLOG_DELTA_NS;
+        if (kopt.log_rearm && next <= now)
+            rearm_log_note(REARM_IDLE_OVERDUE, now, next, delta_ns);
         atomic_or_64(&qtp->flags, QTIME_FLAG_TICKLESS);
         SBI_NO_DISPATCH_LOCK();
         sbi_set_timer(r_time() + timer_delta_cycles(qtp, delta_ns));
@@ -1308,8 +1385,11 @@ static void arch_timer_program_next(struct qtime_entry *qtp, int idle)
          * drain the rest, rather than waiting a full tick. Bounded, so no
          * re-entry livelock if this fires mid-kernel-call.
          */
-        if (timer_backlog && delta_ns > TIMER_BACKLOG_DELTA_NS)
+        if (timer_backlog && delta_ns > TIMER_BACKLOG_DELTA_NS) {
             delta_ns = TIMER_BACKLOG_DELTA_NS;
+            if (kopt.log_rearm)
+                rearm_log_note(REARM_BACKLOG, now, next, delta_ns);
+        }
     }
 
     /* qtp->flags lives in the shared syspage and is updated by every CPU on
