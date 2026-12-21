@@ -4,14 +4,32 @@
 #
 # SPDX-License-Identifier: Apache-2.0
 #
-# Self-tests for scripts/edf-model.py against the fixtures in tests/edf-model/
-# (format and output contract in tests/edf-model/README.md). Every fixture is
-# run twice and the two outputs must be byte-identical.
+# Self-tests for scripts/edf-model.py (Task D), run by `make check-edf-model`.
+#
+# Every fixture in scripts/edf-model-fixtures/ is run twice with its arguments
+# below; both runs must exit 0 and print exactly NAME.expected, byte for byte.
+# The expected files are the model's own output, so the scheduling facts they
+# must show (Starting point, Model; Task D) are also checked on their own:
+# miss counts and times, completion order, throttling, admission and
+# placement, and the runtime actions.
+#
+#   scripts/edf-model-test.sh            check
+#   scripts/edf-model-test.sh --update   rewrite every NAME.expected, then check
 set -eu
 
 root=$(CDPATH='' cd -- "$(dirname "$0")/.." && pwd)
 model="${EDF_MODEL:-$root/scripts/edf-model.py}"
-fix="$root/tests/edf-model"
+fix="$root/scripts/edf-model-fixtures"
+update=0
+case "${1-}" in
+    --update) update=1 ;;
+    '') ;;
+    *)
+        echo "usage: $0 [--update]" >&2
+        exit 2
+        ;;
+esac
+
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 failed=0
@@ -22,26 +40,69 @@ fail()
     failed=1
 }
 
-# run NAME ARGS...: run the model twice into $work/NAME.out; record its exit
-# status in $work/NAME.rc and check the two runs agree byte for byte.
-run()
-{
-    name=$1
-    shift
+# Fixture name and model arguments, one per line; @/ stands for the fixture
+# directory. rm-w2 and edf-w2 are the two files (one per policy) of the
+# specification's rm-edf-w2 row.
+fixtures='rm-w1
+edf-w1
+rm-w2
+edf-w2
+tie
+overrun
+overload
+w5 --harts 2
+w6 --harts 2
+w7 --harts 2
+modify-running --actions @/modify-running-actions.tsv
+remove-running --actions @/remove-running-actions.tsv'
+
+# Every task file in the directory is listed above.
+for f in "$fix"/*.tsv; do
+    name=$(basename "$f" .tsv)
+    case "$name" in *-actions) continue ;; esac
+    printf '%s\n' "$fixtures" | grep -q "^$name\( \|\$\)" ||
+        fail "$name.tsv is not listed in $0"
+done
+
+# Run each fixture twice; compare the two runs and the expected output. The
+# loop reads from a file, not a pipe, so that fail() sets $failed here.
+printf '%s\n' "$fixtures" >"$work/list"
+while read -r name args; do
+    # shellcheck disable=SC2086 # args is a word list
+    set -- $(printf '%s' "$args" | sed "s|@/|$fix/|g")
     rc=0
-    python3 "$model" "$@" >"$work/$name.out" 2>"$work/$name.err" || rc=$?
-    echo "$rc" >"$work/$name.rc"
+    python3 "$model" "$@" "$fix/$name.tsv" >"$work/$name.out" 2>"$work/$name.err" || rc=$?
     rc2=0
-    python3 "$model" "$@" >"$work/$name.out2" 2>/dev/null || rc2=$?
-    if [ "$rc" != "$rc2" ] || ! cmp -s "$work/$name.out" "$work/$name.out2"; then
-        fail "$name: two runs differ"
+    python3 "$model" "$@" "$fix/$name.tsv" >"$work/$name.out2" 2>/dev/null || rc2=$?
+    if [ "$rc" -ne 0 ] || [ "$rc2" -ne 0 ]; then
+        fail "$name: the model exited $rc and $rc2: $(cat "$work/$name.err")"
+        continue
     fi
+    cmp -s "$work/$name.out" "$work/$name.out2" || fail "$name: two runs differ"
+    if [ "$update" -eq 1 ]; then
+        cp "$work/$name.out" "$fix/$name.expected"
+    elif ! cmp -s "$work/$name.out" "$fix/$name.expected"; then
+        fail "$name: output differs from $name.expected"
+        diff "$fix/$name.expected" "$work/$name.out" | head -n 20 >&2 || true
+    fi
+    # Every line follows the output contract.
+    if grep -v -E \
+        -e '^t=[0-9]+ hart=[0-9]+ ev=(release|run|preempt|complete|miss|deplete|throttle) task=[^ ]+ job=[1-9][0-9]*$' \
+        -e '^admit hart=[0-9]+ task=[^ ]+$' -e '^reject reason=EBUSY$' \
+        "$work/$name.out" | grep -q .; then
+        fail "$name: a line outside the output contract"
+    fi
+done <"$work/list"
+
+out()
+{
+    cat "$work/$1.out" 2>/dev/null || true
 }
 
-# count NAME PATTERN: number of output lines of NAME matching PATTERN.
+# count NAME PATTERN: lines of NAME's output matching PATTERN.
 count()
 {
-    grep -c -- "$2" "$work/$1.out" || true
+    out "$1" | grep -c -- "$2" || true
 }
 
 expect_count()
@@ -50,122 +111,128 @@ expect_count()
     [ "$got" -eq "$3" ] || fail "$1: expected $3 lines matching '$2', got $got"
 }
 
-expect_ok()
+first()
 {
-    [ "$(cat "$work/$1.rc")" -eq 0 ] || fail "$1: model exited $(cat "$work/$1.rc")"
+    out "$1" | grep -m1 -- "$2" || true
 }
 
-expect_reject()
-{
-    [ "$(cat "$work/$1.rc")" -eq 3 ] ||
-        fail "$1: expected rejection (exit 3), got exit $(cat "$work/$1.rc")"
-    grep -q '^reject ' "$work/$1.out" "$work/$1.err" ||
-        fail "$1: no 'reject' line"
-    [ "$(count "$1" ' ev=')" -eq 0 ] || fail "$1: rejected set still produced events"
-}
+# (2,5),(4,7): rate-monotonic misses on task 2, first at t=7, 10 times in 350
+# units; EDF never misses, and its first three completions are at 2, 6, 8.
+[ "$(first rm-w1 ' ev=miss ')" = 't=7 hart=0 ev=miss task=t2 job=1' ] ||
+    fail "rm-w1: first miss is '$(first rm-w1 ' ev=miss ')'"
+expect_count rm-w1 ' ev=miss task=t2 ' 10
+expect_count rm-w1 ' ev=miss ' 10
+expect_count rm-w1 '^admit ' 0
+expect_count edf-w1 ' ev=miss ' 0
+times=$(out edf-w1 | grep ' ev=complete ' | head -n 3 | sed 's/^t=\([0-9]*\) .*/\1/' | tr '\n' ' ')
+[ "$times" = "2 6 8 " ] || fail "edf-w1: first completions at '$times', expected '2 6 8 '"
+# 10 hyperperiods of 35: 70 jobs of task 1 and 50 of task 2.
+expect_count edf-w1 ' ev=release task=t1 ' 70
+expect_count edf-w1 ' ev=release task=t2 ' 50
 
-# Output lines must all follow the contract.
-check_format()
-{
-    if grep -v -E '^t=[0-9]+ hart=[0-9]+ ev=(release|run|preempt|complete|miss|deplete|throttle) task=[^ ]+ job=[1-9][0-9]*$' \
-            "$work/$1.out" | grep -q .; then
-        fail "$1: output line outside the contract"
-    fi
-}
-
-# (2,5),(4,7) under fixed priority: first miss at t=7 on task 2, 10 misses in
-# 350 units with discard, none on task 1.
-run fp-25-47 --horizon 350 --late discard "$fix/fp-2-5-4-7.tsv"
-expect_ok fp-25-47
-check_format fp-25-47
-first=$(grep -m1 ' ev=miss ' "$work/fp-25-47.out" || true)
-case "$first" in
-'t=7 '*' task=t2 '*) ;;
-*) fail "fp-25-47: first miss is '$first', expected t=7 on t2" ;;
-esac
-expect_count fp-25-47 ' ev=miss task=t2 ' 10
-expect_count fp-25-47 ' ev=miss task=t1 ' 0
-
-# The same set under EDF: first completions at 2, 6 and 8, no misses.
-run edf-25-47 --horizon 350 "$fix/edf-2-5-4-7.tsv"
-expect_ok edf-25-47
-check_format edf-25-47
-times=$(grep ' ev=complete ' "$work/edf-25-47.out" | head -n 3 |
-    sed 's/^t=\([0-9]*\) .*/\1/' | tr '\n' ' ')
-[ "$times" = "2 6 8 " ] || fail "edf-25-47: first completions at '$times', expected '2 6 8 '"
-expect_count edf-25-47 ' ev=miss ' 0
-
-# (3,6),(4,9): fixed priority misses first at t=9, 10 times in 10
-# hyperperiods; EDF never.
-run fp-36-49 --horizon 180 "$fix/fp-3-6-4-9.tsv"
-expect_ok fp-36-49
-first=$(grep -m1 ' ev=miss ' "$work/fp-36-49.out" || true)
-case "$first" in
-'t=9 '*) ;;
-*) fail "fp-36-49: first miss is '$first', expected t=9" ;;
-esac
-expect_count fp-36-49 ' ev=miss ' 10
-run edf-36-49 --horizon 180 "$fix/edf-3-6-4-9.tsv"
-expect_ok edf-36-49
-expect_count edf-36-49 ' ev=miss ' 0
+# (3,6),(4,9): rate-monotonic misses first at t=9 on task 2, 10 times; EDF
+# never.
+[ "$(first rm-w2 ' ev=miss ')" = 't=9 hart=0 ev=miss task=t2 job=1' ] ||
+    fail "rm-w2: first miss is '$(first rm-w2 ' ev=miss ')'"
+expect_count rm-w2 ' ev=miss ' 10
+expect_count edf-w2 ' ev=miss ' 0
 
 # (2,4),(2,4) with equal offsets: in every period the lower task index runs
 # and completes first.
-run tie --horizon 40 "$fix/edf-tie.tsv"
-expect_ok tie
-order=$(grep ' ev=complete ' "$work/tie.out" | sed 's/.* task=\([^ ]*\) .*/\1/' | tr '\n' ' ')
-want=
-i=0
-while [ "$i" -lt 10 ]; do
-    want="${want}t1 t2 "
-    i=$((i + 1))
-done
-[ "$order" = "$want" ] || fail "tie: completion order '$order'"
-first_run=$(grep -m1 ' ev=run ' "$work/tie.out" || true)
-case "$first_run" in
-'t=0 '*' task=t1 '*) ;;
-*) fail "tie: first run is '$first_run', expected t1 at t=0" ;;
-esac
+order=$(out tie | grep ' ev=complete ' | sed 's/.* task=\([^ ]*\) .*/\1/' | tr '\n' ' ')
+[ "$order" = "t1 t2 t1 t2 t1 t2 t1 t2 t1 t2 t1 t2 t1 t2 t1 t2 t1 t2 t1 t2 " ] ||
+    fail "tie: completion order '$order'"
+[ "$(first tie ' ev=run ')" = 't=0 hart=0 ev=run task=t1 job=1' ] ||
+    fail "tie: first run is '$(first tie ' ev=run ')'"
 
-# Task 1 wants 3 units against a budget of 2 under EDF: throttled after 2
-# units on every one of its 70 jobs in 350 units; task 2 never misses.
-run overrun --horizon 350 "$fix/edf-overrun.tsv"
-expect_ok overrun
-check_format overrun
-expect_count overrun ' ev=throttle task=t1 ' 70
+# Task 1 runs 3 against a budget of 2: it depletes and is throttled at 2 on
+# every one of its 70 jobs, never completes and never misses; task 2 never
+# misses.
 expect_count overrun ' ev=deplete task=t1 ' 70
+expect_count overrun ' ev=throttle task=t1 ' 70
 expect_count overrun ' ev=complete task=t1 ' 0
-expect_count overrun ' ev=miss task=t1 ' 0
-expect_count overrun ' ev=miss task=t2 ' 0
+expect_count overrun ' ev=miss ' 0
 expect_count overrun ' ev=throttle task=t2 ' 0
+[ "$(out overrun | grep ' task=t1 job=1$' | grep -v release | head -n 3 | tr '\n' '|')" = \
+    't=0 hart=0 ev=run task=t1 job=1|t=2 hart=0 ev=deplete task=t1 job=1|t=2 hart=0 ev=throttle task=t1 job=1|' ] ||
+    fail "overrun: job 1 of task 1 does not run [0, 2) and then deplete and throttle at 2"
 
-# (3,5),(4,7): utilization 41/35, rejected.
-run reject --horizon 350 "$fix/edf-reject.tsv"
-expect_reject reject
+# Rejections: one line, no admit line and no event.
+for name in overload w7; do
+    [ "$(out "$name")" = "reject reason=EBUSY" ] ||
+        fail "$name: output is not the single line 'reject reason=EBUSY'"
+done
 
-# W6 is placed exactly as W5: identical output.
-run w5 --harts 2 --horizon 3500 "$fix/w5.tsv"
-run w6 --harts 2 --horizon 3500 "$fix/w6.tsv"
-expect_ok w5
-expect_ok w6
-check_format w5
+# W6 is placed exactly as W5, and W5 misses nothing.
 cmp -s "$work/w5.out" "$work/w6.out" || fail "w6: output differs from w5 (placement)"
+expect_count w5 '^admit hart=0 task=w1' 2
+expect_count w5 '^admit hart=1 task=w2' 2
 expect_count w5 ' ev=miss ' 0
 
-# Each hart of the partitioned run is identical to its set alone.
-run w1 --horizon 3500 "$fix/w1.tsv"
-run w2h1 --harts 2 --horizon 3500 "$fix/w2-hart1.tsv"
-grep ' hart=0 ' "$work/w5.out" >"$work/w5-h0" || true
-grep ' hart=1 ' "$work/w5.out" >"$work/w5-h1" || true
-cmp -s "$work/w5-h0" "$work/w1.out" || fail "w5: hart 0 differs from W1 alone"
-cmp -s "$work/w5-h1" "$work/w2h1.out" || fail "w5: hart 1 differs from W2 alone"
+# Each hart of W5 behaves as its set alone: rebuild each hart's tasks as a
+# one-hart file and compare the events, with the hart number rewritten.
+for h in 0 1; do
+    awk -F '\t' -v OFS='\t' -v h="$h" \
+        '/^#/ { next } $1 == "name" { print; next } $10 == h { $10 = 0; print }' \
+        "$fix/w5.tsv" >"$work/w5-alone-$h.tsv"
+    python3 "$model" "$work/w5-alone-$h.tsv" | grep ' ev=' |
+        sed "s/ hart=0 / hart=$h /" >"$work/alone-$h" || true
+    out w5 | grep " hart=$h ev=" >"$work/w5-$h" || true
+    [ -s "$work/w5-$h" ] && cmp -s "$work/alone-$h" "$work/w5-$h" ||
+        fail "w5: hart $h differs from its set alone"
+done
+# Each hart releases for 10 hyperperiods of its own set: 3,500 ms on hart 0
+# (70 and 50 jobs), 1,800 ms on hart 1 (30 and 20 jobs).
+expect_count w5 ' ev=release task=w1a ' 70
+expect_count w5 ' ev=release task=w1b ' 50
+expect_count w5 ' ev=release task=w2a ' 30
+expect_count w5 ' ev=release task=w2b ' 20
 
-# W7: three tasks at 0.6 on 2 harts; no partition exists.
-run w7 --harts 2 --horizon 3500 "$fix/w7.tsv"
-expect_reject w7
+# modify at t=3 while job 1 of t2 runs: job 1 keeps its deadline 7 and
+# completes at 6; the next release is at 7 (old T) and later ones follow the
+# new T of 10.
+rel=$(out modify-running | grep ' ev=release task=t2 ' | head -n 4 | sed 's/^t=\([0-9]*\) .*/\1/' | tr '\n' ' ')
+[ "$rel" = "0 7 17 27 " ] || fail "modify-running: t2 released at '$rel', expected '0 7 17 27 '"
+expect_count modify-running 't=6 hart=0 ev=complete task=t2 job=1' 1
+expect_count modify-running ' ev=miss ' 0
+
+# remove at t=3 while job 1 of t2 runs: no event of t2 after its removal.
+late=$(out remove-running | grep ' task=t2 ' | sed 's/^t=\([0-9]*\) .*/\1/' | awk '$1 > 3' | head -n 1)
+[ -z "$late" ] || fail "remove-running: an event of t2 at t=$late, after its removal at 3"
+expect_count remove-running ' ev=release task=t2 ' 1
+expect_count remove-running ' ev=complete task=t2 ' 0
+expect_count remove-running ' ev=complete task=t1 ' 70
+
+# Invalid inputs exit 2 with a message; a rejected set is valid and exits 0.
+bad()
+{
+    label=$1
+    shift
+    rc=0
+    python3 "$model" "$@" >/dev/null 2>"$work/bad.err" || rc=$?
+    if [ "$rc" -ne 2 ] || [ ! -s "$work/bad.err" ]; then
+        fail "invalid input ($label) exited $rc, expected 2 with a message"
+    fi
+}
+cut -f 1-9 "$fix/edf-w1.tsv" >"$work/bad-header.tsv"
+bad "missing column" "$work/bad-header.tsv"
+awk -F '\t' -v OFS='\t' '$1 == "w1a" { $6 = "fp"; $10 = 0 } $10 == "any" { $10 = 0 } { print }' \
+    "$fix/w6.tsv" >"$work/bad-mixed.tsv"
+bad "mixed policies" "$work/bad-mixed.tsv"
+awk -F '\t' -v OFS='\t' '$6 == "edf" { $6 = "fp" } { print }' "$fix/w6.tsv" >"$work/bad-fp-any.tsv"
+bad "fp with hart any" --harts 2 "$work/bad-fp-any.tsv"
+bad "hart beyond --harts" "$fix/w5.tsv"
+printf 'time\ttask\toperation\tQ\tT\thart\n3\tt2\tmodify\t4\t5\t0\n' >"$work/bad-actions.tsv"
+bad "modify failing admission" --actions "$work/bad-actions.tsv" "$fix/modify-running.tsv"
+printf 'time\ttask\toperation\tQ\tT\thart\n3\tt2\tremove\t-\t-\t1\n' >"$work/bad-hart.tsv"
+bad "action on another hart" --actions "$work/bad-hart.tsv" "$fix/remove-running.tsv"
 
 if [ "$failed" -ne 0 ]; then
     echo "edf-model-test: FAIL" >&2
     exit 1
 fi
-echo "edf-model-test: PASS"
+if [ "$update" -eq 1 ]; then
+    echo "edf-model-test: expected outputs rewritten; PASS"
+else
+    echo "edf-model-test: PASS"
+fi

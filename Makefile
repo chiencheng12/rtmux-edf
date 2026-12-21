@@ -47,7 +47,7 @@ LKL_EXT4_IMG = $(IMAGE_DIR)/lkl-ext4.img
 .PHONY: check-boot-manifest check-loader-negative verify
 .PHONY: check-evidence-claims check-fault-recovery check-platform-boundary-contracts
 .PHONY: check-sh-test-ops check-client-info check-fu740-smoke-scripts check-mkusr check-crash-signatures check-make-target-names check-ci-coverage check-lkl-scripts
-.PHONY: check-header-deps check-config-rebuild check-kcall-layouts check-gap-anchors check-rt-extra check-edf-calib check-irq-modes check-hart-watchdog check-smp-bringup
+.PHONY: check-header-deps check-config-rebuild check-kcall-layouts check-gap-anchors check-rt-extra check-edf-calib check-edf-model check-irq-modes check-hart-watchdog check-smp-bringup
 .PHONY: check-guest-misc check-trace-modes check-leak-gate check-version-skew check-spawn-storm check-crash-storm check-fdmem-scan check-fdmem-scan-max check-loader-fd-baseline
 .PHONY: check-rt-abuse check-soak check-soak-checker
 .PHONY: footprint-report check-lkl check-lkl-containment check-lkl-iommu-preflight check-lkl-iommu-live check-lkl-qemu check-lkl-differential check-lkl-trace check-trace-export check-trace-overhead check-event-contract check-laps
@@ -344,6 +344,7 @@ check: check-kernel-nofp check-formal-claims check-gate-cert
 check: check-posix-matrix-options check-pse51 check-posix-profile-header
 check: check-posix-profile-config check-posix-profile-surface check-lkl-profile
 check: check-syscall-abi check-libc-abi check-config-rebuild check-kcall-layouts check-make-target-names check-trace-export check-event-contract check-rt-budgets check-irq-contract
+check: check-edf-model
 check: check-fdmem-bound
 check: check-platform-boundary-contracts
 check: check-serial-priority check-lock-rank check-driver-priorities check-prio-writes check-proc-flags check-preempt-inventory check-loader-negative check-fu740-smoke-scripts check-mkusr check-crash-signatures
@@ -874,6 +875,13 @@ check-edf-calib: check-qemu-deps $(AUTOCONF_H) $(VER_FILE) startup initramfs
 	$(Q)scripts/qemu-regress.sh --mode edf-calib --timeout $(QEMU_BOOT_TIMEOUT)
 	$(Q)scripts/qemu-regress.sh --mode edf-calib-harts --timeout $(QEMU_BOOT_TIMEOUT)
 	$(Q)scripts/qemu-regress.sh --mode edf-calib-instr --timeout $(QEMU_BOOT_TIMEOUT)
+
+# EDF reference model (Task D): every fixture in scripts/edf-model-fixtures/
+# against its expected output, run twice, plus the scheduling facts the
+# fixtures must show. Host only, no boot.
+check-edf-model:
+	$(msg) CHECK "EDF reference model"
+	$(Q)sh scripts/edf-model-test.sh
 
 # QEMU modes with no gate of their own, grouped by what they exercise. Each mode
 # boots the guest once. scripts/check-ci-coverage.py requires every mode listed in
