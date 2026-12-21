@@ -1,0 +1,4 @@
+# t2 runs [2, 6); at t=3 its Q and T become 3 and 10: job 1 keeps Q=4 and
+# deadline 7, job 2 is released at 7 with Q=3, and later releases follow T=10.
+time	task	operation	Q	T	hart
+3	t2	modify	3	10	0

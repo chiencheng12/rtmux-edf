@@ -1,0 +1,4 @@
+# (3,5),(4,7) under EDF: utilization 41/35, admission rejects
+name	C	T	D	offset	policy	priority	overrun factor	overrun every	hart
+t1	3	5	5	0	edf	0	1/1	0	0
+t2	4	7	7	0	edf	0	1/1	0	0

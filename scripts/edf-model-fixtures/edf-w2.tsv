@@ -1,0 +1,4 @@
+# (3,6),(4,9) under EDF (rm-edf-w2, EDF file)
+name	C	T	D	offset	policy	priority	overrun factor	overrun every	hart
+t1	3	6	6	0	edf	0	1/1	0	0
+t2	4	9	9	0	edf	0	1/1	0	0

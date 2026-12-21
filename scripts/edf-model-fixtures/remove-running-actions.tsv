@@ -1,0 +1,4 @@
+# t2 runs [2, 6); at t=3 it is removed: job 1 never completes and no
+# event of t2 follows.
+time	task	operation	Q	T	hart
+3	t2	remove	-	-	0
