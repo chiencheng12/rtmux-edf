@@ -2060,6 +2060,16 @@ int main(int argc, char **argv)
                    : EXIT_FAILURE;
     }
 
+    /* The large msg_readiov alone: the longest single kernel call, c_kmax of
+     * the EDF cost calibration (edf-calib-instr).
+     */
+    if (argc == 2 && !strcmp(argv[1], "--readiov-large")) {
+        chid = channel_create(0);
+        if (chid == -1)
+            return EXIT_FAILURE;
+        return check_readiov_large(chid) == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+    }
+
     if (argc > 1)
         iters = atoi(argv[1]);
     if (iters <= 0) {

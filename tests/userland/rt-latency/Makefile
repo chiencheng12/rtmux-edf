@@ -22,6 +22,7 @@ PROGS = $(BUILD_BASE)/rt-latency $(BUILD_BASE)/timer-jitter \
         $(BUILD_BASE)/monotonic-time \
         $(BUILD_BASE)/rr-fairness \
         $(BUILD_BASE)/sporadic-budget \
+        $(BUILD_BASE)/edf-spin \
         $(BUILD_BASE)/logger-restart \
         $(BUILD_BASE)/preempt-latency \
         $(BUILD_BASE)/mutex-wake \
@@ -39,7 +40,8 @@ SRCS = latency.c timer-jitter.c pi-inversion-xfail.c lkl-gate.c lkl-measure.c \
        tracelogger.c \
        rcu-lookup-measure.c revoke-stress.c ipc-roundtrip.c \
        ipc-priority-donation.c mem-pressure.c irq-notify.c tickless-idle.c \
-       monotonic-time.c rr-fairness.c sporadic-budget.c logger-restart.c \
+       monotonic-time.c rr-fairness.c sporadic-budget.c edf-spin.c \
+       logger-restart.c \
        preempt-latency.c mutex-wake.c mutex-uncontended.c ipc-contention.c \
        ist-drain-load.c teardown-span.c pte-span.c \
        irq-latency.c gpio-latency.c
@@ -191,6 +193,11 @@ $(BUILD_BASE)/rr-fairness: $(OBJDIR)/rr-fairness.o $(CRT0_O) $(LIBC_SO)
 	$(Q)$(LD) -nostdlib -o $@ $(CRT0_O) $< $(LIBC_SO)
 
 $(BUILD_BASE)/sporadic-budget: $(OBJDIR)/sporadic-budget.o $(CRT0_O) $(LIBC_SO)
+	@mkdir -p $(@D)
+	$(msg) LD $@
+	$(Q)$(LD) -nostdlib -o $@ $(CRT0_O) $< $(LIBC_SO)
+
+$(BUILD_BASE)/edf-spin: $(OBJDIR)/edf-spin.o $(CRT0_O) $(LIBC_SO)
 	@mkdir -p $(@D)
 	$(msg) LD $@
 	$(Q)$(LD) -nostdlib -o $@ $(CRT0_O) $< $(LIBC_SO)

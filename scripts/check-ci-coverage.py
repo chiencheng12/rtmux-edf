@@ -71,6 +71,7 @@ EXPERIMENTAL = {
     "check-rt-abuse": "the lateness behind the ordered events is timing on a shared runner",
     "check-rt-extra": "realtime modes with sub-second windows",
     "check-rt-instr": "the teardown-span ratio is a timing comparison inside one boot",
+    "check-edf-calib": "QEMU-only EDF calibration probes; their numbers come from -icount runs, not shared runners",
     "check-serial-priority": "bounds Ctrl-C to 100 ms of wall clock",
     "check-spawn-storm": "has hit its 600 s timeout on a runner",
     "check-trace-modes": "rebuilds an instrumented kernel per mode",

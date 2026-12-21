@@ -1996,7 +1996,7 @@ fi
 # anchored suite marker).
 PASS_GREP=-F
 case "$MODE" in
-    syscall-testing|posix-cap-boundary|least-privilege-manifest|boot-manifest|loader-negative|rt-check|pi-inversion-xfail|rcu-lookup-measure|revoke-stress|smp-invariants|interactive-smoke|ipc-roundtrip|ipc-priority-donation|irq-notify|irq-notify-suppress|gpio-latency|fault-recovery|monotonic-time|rr-fairness|sporadic-budget|logger-restart|preempt-latency|mutex-wake|mutex-uncontended|ipc-contention|serial-unblock|shutdown-sync-wedge|leak-gate|spawn-storm|crash-storm|rt-abuse|soak)
+    syscall-testing|posix-cap-boundary|least-privilege-manifest|boot-manifest|loader-negative|rt-check|pi-inversion-xfail|rcu-lookup-measure|revoke-stress|smp-invariants|interactive-smoke|ipc-roundtrip|ipc-priority-donation|irq-notify|irq-notify-suppress|gpio-latency|fault-recovery|monotonic-time|rr-fairness|sporadic-budget|edf-calib|edf-calib-harts|logger-restart|preempt-latency|mutex-wake|mutex-uncontended|ipc-contention|serial-unblock|shutdown-sync-wedge|leak-gate|spawn-storm|crash-storm|rt-abuse|soak)
         BEGIN_MARKER="RTMux ${MODE}: BEGIN"
         PASS_MARKER="RTMux ${MODE}: PASS"
         FAIL_MARKER="RTMux ${MODE}: FAIL"
@@ -2413,6 +2413,20 @@ case "$MODE" in
             exit 2
         fi
         exit 0
+        ;;
+    edf-calib-instr)
+
+        # EDF cost calibration on an instrumented kernel (Task E): the
+        # tracelogger kcall summary of the edf-spin timer and sleep loops
+        # and of the large msg_readiov. Like the tracelogger modes, drop
+        # "-T" so the userland drainer owns the trace ring.
+        export EMU_EXTRA_CMDLINE=""
+        BEGIN_MARKER="RTMux ${MODE}: BEGIN"
+        PASS_MARKER="RTMux ${MODE}: PASS"
+        FAIL_MARKER="RTMux ${MODE}: FAIL"
+        MODE_ARG="rtmux.run=${MODE}"
+        NEEDS_INSTRUMENTATION=1
+        [ "$TIMEOUT_SET" -eq 0 ] && TIMEOUT=120
         ;;
     tracelogger|tracelogger-kcall|tracelogger-irq|tracelogger-pi|tracelogger-lkl-fsd|tracelogger-lkl-netd|tracelogger-lkl-netd-default)
 

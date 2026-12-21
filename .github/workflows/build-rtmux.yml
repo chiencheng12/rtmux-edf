@@ -256,6 +256,11 @@ jobs:
           - name: rt-instr
             run: make check-rt-instr QEMU_RT_INSTR_TIMEOUT=1500
             experimental: true
+          # The EDF cost calibration probes (Task E) report counts; the
+          # evidence comes from -icount runs, so this leg only boots them.
+          - name: edf-calib
+            run: make check-edf-calib
+            experimental: true
           - name: guest-misc
             run: make check-guest-misc
             experimental: true

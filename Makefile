@@ -47,7 +47,7 @@ LKL_EXT4_IMG = $(IMAGE_DIR)/lkl-ext4.img
 .PHONY: check-boot-manifest check-loader-negative verify
 .PHONY: check-evidence-claims check-fault-recovery check-platform-boundary-contracts
 .PHONY: check-sh-test-ops check-client-info check-fu740-smoke-scripts check-mkusr check-crash-signatures check-make-target-names check-ci-coverage check-lkl-scripts
-.PHONY: check-header-deps check-config-rebuild check-kcall-layouts check-gap-anchors check-rt-extra check-irq-modes check-hart-watchdog check-smp-bringup
+.PHONY: check-header-deps check-config-rebuild check-kcall-layouts check-gap-anchors check-rt-extra check-edf-calib check-irq-modes check-hart-watchdog check-smp-bringup
 .PHONY: check-guest-misc check-trace-modes check-leak-gate check-version-skew check-spawn-storm check-crash-storm check-fdmem-scan check-fdmem-scan-max check-loader-fd-baseline
 .PHONY: check-rt-abuse check-soak check-soak-checker
 .PHONY: footprint-report check-lkl check-lkl-containment check-lkl-iommu-preflight check-lkl-iommu-live check-lkl-qemu check-lkl-differential check-lkl-trace check-trace-export check-trace-overhead check-event-contract check-laps
@@ -865,6 +865,15 @@ check-rt-instr: check-qemu-deps $(AUTOCONF_H) $(VER_FILE) startup initramfs
 	$(msg) CHECK "instrumented realtime probes"
 	$(Q)scripts/qemu-regress.sh --mode rt-check-instr --timeout $(QEMU_RT_INSTR_TIMEOUT) \
 	    --keep-logs
+
+# EDF cost calibration (Task E): the plain-kernel probes, the per-hart rates and
+# gaps, and the instrumented kcall summary. The costs come from -icount runs of
+# these modes (docs/evidence/edf-qemu.md); this target only checks they pass.
+check-edf-calib: check-qemu-deps $(AUTOCONF_H) $(VER_FILE) startup initramfs
+	$(msg) CHECK "EDF cost calibration modes"
+	$(Q)scripts/qemu-regress.sh --mode edf-calib --timeout $(QEMU_BOOT_TIMEOUT)
+	$(Q)scripts/qemu-regress.sh --mode edf-calib-harts --timeout $(QEMU_BOOT_TIMEOUT)
+	$(Q)scripts/qemu-regress.sh --mode edf-calib-instr --timeout $(QEMU_BOOT_TIMEOUT)
 
 # QEMU modes with no gate of their own, grouped by what they exercise. Each mode
 # boots the guest once. scripts/check-ci-coverage.py requires every mode listed in

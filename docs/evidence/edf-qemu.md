@@ -75,3 +75,69 @@ Re-run on 2026-12-20 for the revised task text, in a clean worktree of
   2027-01-01T00:00:00 in Unix time. The base was not changed.
 - `make check-emu-headless` passes: `emu-headless-test`, the hunt-hang
   artifact selection, and all four `tests/qemu-regress/shutdown.sh` cases.
+
+## Task E: probe programs
+
+`tests/userland/rt-latency/edf-spin.c` and `edf-spin.h`. The spin loops are
+inline assembly, so their instruction counts do not depend on the compiler.
+The listings below are `riscv-none-elf-objdump -d` of
+`build/tests/userland/rt-latency/edf-spin.o` (addresses and labels
+dropped).
+
+`edf_spin_until()` (`--spin`, c_tick), one outer pass:
+
+```
+li    a3,1000          # 1
+addi  a3,a3,-1         # } EDF_SPIN_INNER = 1000 times
+bnez  a3,<addi>        # }
+addi  a1,a1,1          # 1
+rdtime a2              # 1
+bltu  a2,a5,<li>       # 1
+```
+
+`EDF_SPIN_OUTER_INSNS` = 1 + 2 * 1000 + 3 = 2004 instructions per pass, and
+W = passes * 2004. `edf_spin_iters(n)` is the same inner pair alone, 2
+instructions per iteration.
+
+`--harts` (`edf-calib-harts`), one pass:
+
+```
+li    t3,64                        # 1
+addi  t3,t3,-1 ; bnez t3,<addi>    # 64 times 2
+rdtime t4                          # 21 bookkeeping instructions:
+sub   t5,t4,a3                     #   gap since the previous read
+mv    a3,t4
+li    t6,2047
+sltu  t0,t5,t6                     #   histogram bin = min(gap, 2047),
+neg   t0,t0                        #   computed without a branch
+sub   t2,t5,t6
+and   t2,t2,t0
+add   t2,t2,t6
+slli  t2,t2,0x2
+add   t2,t2,a4
+lw    s0,0(t2)                     #   bin += 1
+addi  s0,s0,1
+sw    s0,0(t2)
+sltu  t0,t1,t5                     #   max = max(max, gap),
+neg   t0,t0                        #   without a branch
+xor   s0,t5,t1
+and   s0,s0,t0
+xor   t1,t1,s0
+addi  a5,a5,1                      #   pass count
+bltu  t4,a2,<li>
+```
+
+`HARTS_PASS_INSNS` = 1 + 64 * 2 + 21 = 150 instructions on every pass: the
+only branches are the two loop branches, so no pass takes a different path.
+
+Cheapest kernel call (c_sys): slot 0, `ksys_nop()` (`kernel/core/priv.c`),
+which enters the kernel, dispatches and returns `ENOERROR`. libc keeps its
+stub hidden (`Nop_r`, `lib/libc/riscv/syscalls.c`), so `edf-spin --nop`
+issues it with a raw `ecall` on the private slot ABI
+(`internal/include/sys/calls.h`), as `tests/userland/user-ptr-negative.c`
+does.
+
+Each bracketed loop (`--bracket`, `--nop`, `--settimer`) and each of
+`--yield`, `--wake`, `--timer` and `--sleep` runs 32 untimed passes, then
+1,000 timed ones, and prints the lower median (element 499 of the 1,000
+sorted samples), the minimum and the maximum in `rdtime` steps.

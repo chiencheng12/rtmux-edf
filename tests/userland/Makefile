@@ -166,6 +166,7 @@ INSTALL_BIN = syscall_testing \
               rt-latency/monotonic-time \
               rt-latency/rr-fairness \
               rt-latency/sporadic-budget \
+              rt-latency/edf-spin \
               rt-latency/logger-restart \
               rt-latency/preempt-latency \
               rt-latency/mutex-wake \
