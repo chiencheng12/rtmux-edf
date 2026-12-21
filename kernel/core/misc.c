@@ -6,6 +6,7 @@
  */
 
 #include <core/globals.h>
+#include <edf.h>
 
 void rdecl kcall_err(thread_t *thp, int err)
 {
@@ -57,6 +58,14 @@ bool rdecl cred_may_access(thread_t *srcthp, process_t *dstprp)
 
 int rdecl ksched_ok(thread_t *thp, int policy, const struct sched_param *param)
 {
+    /* The class sets the dispatch priority; sched_priority is ignored. */
+    if (policy == SCHED_EDF) {
+#ifdef CONFIG_SCHED_EDF
+        return edf_param_ok(thp, param);
+#else
+        return EINVAL;
+#endif
+    }
     if (param->sched_priority < 0 || param->sched_priority >= NUM_PRI)
         return EINVAL;
     if (param->sched_priority == 0 &&

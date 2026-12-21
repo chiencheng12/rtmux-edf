@@ -85,6 +85,26 @@ config STALL_DETECTOR
       taken no timer interrupt for 2 seconds.  Unlike the heartbeat
       check it does not depend on the boot hart's clock.
 
+config SCHED_EDF
+    bool "Opt-in partitioned EDF class (QEMU-only prototype)"
+    default n
+    help
+      Add the SCHED_EDF policy: a thread with budget Q and period T,
+      pinned to one hart, admitted only while that hart's total
+      utilization stays at or below 1. For the QEMU-only prototype in
+      docs/temporal-partitioning-feasibility.md; no file under configs/
+      sets it. With this off, SCHED_EDF is rejected with EINVAL and no
+      EDF code is built. See docs/edf-design.md.
+
+config SCHED_EDF_MAX
+    int "EDF reservations per hart"
+    default 8
+    range 1 8
+    depends on SCHED_EDF
+    help
+      Reservations one hart can hold. Each takes one dispatch priority
+      in the band starting at 64, so at most 8.
+
 config MONITORING_KTHREAD
     bool "Dedicate the last hart to a kernel monitoring thread"
     default n

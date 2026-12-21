@@ -6,6 +6,7 @@
  */
 
 #include <core/globals.h>
+#include <edf.h>
 #include <sys/procmsg.h>
 
 /* Pool-thread stack free list. Heads a singly-linked list using the first 8
@@ -1388,6 +1389,12 @@ int rdecl thread_create(thread_t *act,
     }
     thp->policy = act->policy;
 
+    /* A reservation is not inherited: the child of an EDF thread starts
+     * SCHED_FIFO at the parent's base priority.
+     */
+    if (thp->policy == SCHED_EDF)
+        thp->policy = SCHED_FIFO;
+
     /* Inherit scheduler partition.
      *
      * If the creating thread(act) and child thread(thp) are in the same
@@ -2288,6 +2295,10 @@ void rdecl thread_destroy(thread_t *thp)
         if (thp->policy == SCHED_SPORADIC) {
             sched_ss_cleanup(thp);
         }
+#ifdef CONFIG_SCHED_EDF
+        if (thp->policy == SCHED_EDF)
+            edf_remove(thp);
+#endif
 
         /* Release any attached interrupts: the process's own list, not the
          * global interrupt_vector. The timers are handed over by now; a detach

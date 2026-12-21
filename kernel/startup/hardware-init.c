@@ -50,6 +50,20 @@ static void prescan_long_opts(int *argc, char **argv)
         } else if (!strcmp(argv[src], "--log-rearm")) {
             kopt.log_rearm = true;
             /* Skip this arg — don't copy to dst */
+        } else if (!strncmp(argv[src], "rtmux.icount=", 13)) {
+            /* The QEMU icount shift that scripts/emu.sh appends under
+             * EMU_ICOUNT; the EDF class converts its instruction-count costs to
+             * time with it. Kept in argv: userland reads it from /sys/cmdline
+             * too.
+             */
+            const char *v = argv[src] + 13;
+            int shift = 0;
+
+            while (*v >= '0' && *v <= '9' && shift <= 10)
+                shift = shift * 10 + (*v++ - '0');
+            if (*v == '\0' && v != argv[src] + 13 && shift <= 10)
+                kopt.icount_shift = shift;
+            argv[dst++] = argv[src];
         } else {
             argv[dst++] = argv[src];
         }

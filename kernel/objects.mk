@@ -37,6 +37,10 @@ ifdef CONFIG_DEBUG_INJECT
 KER_SRC += debug/inject
 endif
 
+ifdef CONFIG_SCHED_EDF
+KER_SRC += sched/edf
+endif
+
 ifdef CONFIG_DEBUG_DISPATCH_OWNER
 KER_SRC += debug/dispatch-owner
 endif

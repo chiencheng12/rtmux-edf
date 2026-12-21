@@ -69,6 +69,9 @@ ANNOTATIONS = {
     # busy_slock (kernel/debug/inject.c) is declared with .class_id =
     # LOCK_CLASS_DEBUG, a leaf around the busy-return settle sample.
     "busy_slock": "LOCK_CLASS_DEBUG",
+    # edf_slock (kernel/sched/edf.c) is declared with .class_id =
+    # LOCK_CLASS_EDF, a leaf around the EDF reservation tables.
+    "edf_slock": "LOCK_CLASS_EDF",
 }
 
 # As ANNOTATIONS, for an acquire target inside one function only: a bare

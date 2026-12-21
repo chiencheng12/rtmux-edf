@@ -6,6 +6,7 @@
  */
 
 #include <core/globals.h>
+#include <edf.h>
 
 /* Scheduler Rosetta Stone (comments/prose only; no symbol renames):
  *
@@ -1165,6 +1166,8 @@ int rdecl sched_thread(thread_t *thp, int policy, struct sched_param *param)
             new_prio >= kopt.priv_prio) {
             return EPERM;
         }
+        if (thp->policy == SCHED_EDF)
+            return EINVAL; /* the class owns the priority */
         if (thp->policy == SCHED_SPORADIC &&
             thp->schedinfo.ss_info->org_priority != 0) {
             thp->schedinfo.ss_info->org_priority = (uint8_t) new_prio;
@@ -1196,6 +1199,20 @@ int rdecl sched_thread(thread_t *thp, int policy, struct sched_param *param)
     if ((verify = ksched_ok(thp, policy, param)) != EOK) {
         return verify;
     }
+
+#ifdef CONFIG_SCHED_EDF
+    /* Admit (or change) the reservation before touching anything else, so a
+     * refusal leaves the thread as it was. Leaving the class returns the
+     * reservation's utilization to its hart.
+     */
+    if (policy == SCHED_EDF) {
+        if ((verify = edf_admit(thp, param)) != EOK)
+            return verify;
+        new_prio = EDF_PRIO_TOP;
+    } else if (thp->policy == SCHED_EDF) {
+        edf_remove(thp);
+    }
+#endif
 
     /* If we are sporadic server, then we need to do some work. We might already
      * have a data structure, in which case we may already be active. If we were
@@ -4392,6 +4409,12 @@ int rdecl set_runmask(thread_t *thp, unsigned runmask)
 
     /* Must specify at least one available processor. */
     if ((runmask & LEGAL_CPU_BITMASK) == 0) {
+        kcall_err(act, EINVAL);
+        return -1;
+    }
+
+    /* A reservation is pinned to its hart for as long as it exists. */
+    if (thp->policy == SCHED_EDF) {
         kcall_err(act, EINVAL);
         return -1;
     }

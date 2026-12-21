@@ -7,6 +7,7 @@
 
 #include <core/globals.h>
 #include <user-slice.h>
+#include <edf.h>
 
 /* Convert a nanosecond count into a struct timespec.
  *
@@ -39,10 +40,20 @@ static int sched_set_noop_status(thread_t *thp,
         }
         if (thp->policy == SCHED_SPORADIC)
             return 0;
+        if (thp->policy == SCHED_EDF) {
+            *status = EINVAL; /* the class owns the priority */
+            return 1;
+        }
         *status = EOK;
         return param->sched_priority == thp->real_priority &&
                thp->priority == thp->real_priority;
     }
+
+    /* SCHED_EDF is never a no-op: every request is validated and admitted
+     * again.
+     */
+    if (policy == SCHED_EDF)
+        return 0;
     if (policy == SCHED_SPORADIC || policy == RTMUX_SCHED_ADJTOHEAD ||
         policy == RTMUX_SCHED_ADJTOTAIL)
         return 0;
@@ -179,6 +190,10 @@ int kdecl ksys_sched_get(thread_t *act, struct kcall_args_sched_get *kap)
                 nsec2timespec(&param.ss_repl_period, ss->repl_period);
             }
         }
+#ifdef CONFIG_SCHED_EDF
+        if (policy == SCHED_EDF)
+            edf_get_param(thp, &param);
+#endif
         __cpu_membarrier();
         __atomic_fetch_sub(&thp->ticker_using, 1u, __ATOMIC_RELAXED);
     } else {
@@ -257,6 +272,7 @@ int kdecl ksys_sched_set(thread_t *act, struct kcall_args_sched_set *kap)
         memset(&param, 0, sizeof(param));
         break;
     case SCHED_SPORADIC:
+    case SCHED_EDF:
         if (!kap->param) {
             return EINVAL;
         }
@@ -415,6 +431,10 @@ int kdecl ksys_sched_info(thread_t *act, struct kcall_args_sched_info *kap)
     case SCHED_SPORADIC:
     case SCHED_FIFO:
         break;
+#ifdef CONFIG_SCHED_EDF
+    case SCHED_EDF:
+        break;
+#endif
     default:
         return EINVAL;
     }

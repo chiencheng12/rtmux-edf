@@ -157,6 +157,11 @@ enum lock_class {
                             * CONFIG_DEBUG_INJECT, the copier hold fixture's
                             * debug lock (kernel/debug/inject.c).
                             */
+    LOCK_CLASS_EDF,        /* EDF reservation tables (edf_slock,
+                            * kernel/sched/edf.c): a leaf, taken with no
+                            * lock held by admission, removal and the
+                            * offline check, and holding nothing else.
+                            */
     LOCK_CLASS_DEBUG,      /* debugger interlock */
 
     LOCK_CLASS_NR /* must stay last */

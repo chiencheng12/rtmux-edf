@@ -27,6 +27,16 @@ __BEGIN_DECLS
 #define SCHED_RR 2
 #define SCHED_OTHER 3
 #define SCHED_SPORADIC 4
+#define SCHED_EDF 8 /* kernels built with CONFIG_SCHED_EDF only */
+
+/* SCHED_EDF parameters in struct sched_param (docs/edf-design.md, ABI). On set,
+ * the budget C and period T; the other two must be 0. On get, C and T as set,
+ * the reservation's hart and its throttle count.
+ */
+#define SCHED_EDF_BUDGET(p) ((p)->ss_init_budget)
+#define SCHED_EDF_PERIOD(p) ((p)->ss_repl_period)
+#define SCHED_EDF_HART(p) ((p)->ss_low_priority)
+#define SCHED_EDF_THROTTLES(p) ((p)->ss_max_repl)
 
 /* 1003.1b */
 extern int sched_getparam(pid_t __pid, struct sched_param *__parms);
