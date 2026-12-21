@@ -45,23 +45,15 @@ state or test.
 
 ## QEMU-only EDF prototype
 
-The RTMux owner permits an EDF prototype before hardware evidence exists, under
-these conditions. Every claim outside them still falls under the non-goal
-above, and this section is not a revisit trigger for temporal partitions.
+This prototype is a course project on RTMux. The course instructor permits an
+EDF prototype before hardware evidence exists, under these conditions. Every
+claim outside them still falls under the non-goal above, and this section is
+not a revisit trigger for temporal partitions.
 
-- Opt-in: `CONFIG_SCHED_EDF`, default `n` and set by no file under `configs/`.
-  With it off, the EDF policy is rejected with `EINVAL`, and `make check-rt`
-  and `make check-rt-budgets` pass unchanged.
-- Scope: partitioned EDF on at most 4 harts; each reservation is pinned to one
-  hart, admitted against that hart alone, and never migrated or stolen.
-  Implicit deadlines, periodic release, no reclaim, no IPC inside a job, no
-  LKL.
-- Platform: QEMU `virt`, single-threaded TCG, `-icount shift=N,sleep=off`,
-  `-rtc clock=vm` with a fixed base; every `rt-budget` block the prototype adds
-  is `qemu-only` and names the shift.
-- Claims: schedule order, admission results, and budget accounting and
-  enforcement in instruction-count time, as recorded in `docs/edf-design.md`
-  and `docs/evidence/edf-qemu.md`; nothing about hard real-time behavior, WCET
-  or hardware.
-- Rollback: disable `CONFIG_SCHED_EDF`. If the prototype is reverted, this
-  section goes with it.
+| Condition | Rule |
+|---|---|
+| Opt-in | `CONFIG_SCHED_EDF` defaults to `n`, and no file under `configs/` sets it. With it off, the EDF policy is rejected with `EINVAL`, and `make check-rt` and `make check-rt-budgets` pass unchanged. |
+| Scope | Partitioned EDF on at most 4 harts. Each reservation is pinned to one hart, admitted against that hart alone, and never migrated or stolen. Implicit deadlines, periodic release, no reclaim, no IPC inside a job, no LKL (Linux Kernel Library). |
+| Platform | QEMU `virt`, single-threaded TCG, `-icount shift=N,sleep=off`, `-rtc clock=vm` with a fixed base. Every `rt-budget` block the prototype adds is `qemu-only` and names the shift. |
+| Claims | Schedule order, admission results, and budget accounting and enforcement in instruction-count time, as recorded in `docs/edf-design.md` and `docs/evidence/edf-qemu.md`. Nothing about hard real-time behavior, WCET or hardware. |
+| Rollback | Disable `CONFIG_SCHED_EDF`. If the prototype is reverted, this section goes with it. |

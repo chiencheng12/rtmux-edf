@@ -11,7 +11,7 @@ below and is expressed in instruction-count time.
 |-------|-------|
 | QEMU version | 11.1.4 |
 | QEMU path | `$HOME/opt/qemu-11.1.4/bin/qemu-system-riscv64` (built from the 11.1.4 release tarball, `--target-list=riscv64-softmmu --enable-slirp`) |
-| OpenSBI | QEMU's bundled firmware (`-bios default`): `share/qemu/opensbi-riscv64-generic-fw_dynamic.bin`, version 1.8 per `roms/opensbi/include/sbi/sbi_version.h` |
+| OpenSBI | v1.8.1, from the banner in the guest log (`OpenSBI v1.8.1`); QEMU's bundled firmware (`-bios default`, `$BIOS` unset): `<QEMU prefix>/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin` |
 | OpenSBI SHA-256 | `894e2aef99590fc07ec6c60ab00282b8bc5d5d5bb2a1d0c6ada0c52df24274c0` |
 | Kernel commit | `6485811afb7b9f66de01d881f98c27cb8c8b7121` plus the Task A changes |
 | `.config` SHA-256 | `77a8d0b442b101a08775da1959f94858a10a9d3db64a4fac8793508f053a1ba9` (`make defconfig`) |
@@ -45,6 +45,13 @@ qemu-system-riscv64 -no-user-config -nodefaults -machine virt,graphics=off \
 
 `E(s, m)` changes only `shift=s` and `-smp m`.
 
+Guest command line: the guest prints `Boot command line: -Dsbi -T
+rtmux.icount=1 mainfs=/dev/nvme0n1p8` at boot (`build/lkl-logs/boot-1.log`,
+line 75), the same string as the `-append` above. `cat /sys/cmdline` in the
+guest needs a login at the `login:` prompt, so the boot-log line is the
+recorded source. Without `EMU_ICOUNT`, `emu.sh` passes no `-rtc` option and
+ignores `EMU_RTC_BASE`.
+
 ## Host clock
 
 The host wall clock must be synchronized and must not step during a run.
@@ -58,5 +65,13 @@ passed 5 of 5 runs.
 
 ## Task A acceptance
 
-`make check-emu-headless` passes: `emu-headless-test`, the hunt-hang
-artifact selection, and all four `tests/qemu-regress/shutdown.sh` cases.
+Re-run on 2026-12-20 for the revised task text, in a clean worktree of
+`0a5956b` with only the Task A changes applied (`make defconfig`, `make`;
+`.config` SHA-256 as above).
+
+- `E(1) scripts/qemu-regress.sh --mode boot --repeat 2 --keep-logs`: both
+  runs pass, and `build/lkl-logs/boot-1.log` and `boot-2.log` both print
+  `init_qtime: boot_time=1798761600 (Unix epoch)`, the default RTC base
+  2027-01-01T00:00:00 in Unix time. The base was not changed.
+- `make check-emu-headless` passes: `emu-headless-test`, the hunt-hang
+  artifact selection, and all four `tests/qemu-regress/shutdown.sh` cases.
