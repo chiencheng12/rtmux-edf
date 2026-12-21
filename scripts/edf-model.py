@@ -31,6 +31,20 @@ whose first character is '#' are comments. The columns, in this order:
   overrun every; k = 0 means never.
 - hart is a hart index or `any` (`any` only under `edf`).
 
+Three optional columns may follow, all together, for Run 2 of Task I:
+
+    base_ns  release_charge_ns  overrun_ns
+
+With them, time is in `rdtime` steps (100 ns), C is only the budget, and a
+job's demand comes from these columns instead: base_ns, plus
+release_charge_ns for each release of another task on the same hart that
+finds the job running (it ran up to that instant and is not complete; a
+release that ties with its completion, or arrives while it is preempted,
+does not count), plus overrun_ns when overrun every selects the job. The
+demand is rounded up to steps once per job. The overrun factor must stay
+1/1. A modify action then changes only the budget and T. Without these
+columns the demand is C (or C*p/q) and the budget is C.
+
 Time steps: the unit [t-1, t) is deducted from the running job before the
 events at t. At one t on one hart the events are printed in this order:
 complete, miss (deadline), deplete and throttle (exhaustion), release, then
@@ -96,7 +110,9 @@ COLUMNS = [
     "overrun every",
     "hart",
 ]
+RUN2_COLUMNS = COLUMNS + ["base_ns", "release_charge_ns", "overrun_ns"]
 ACTION_COLUMNS = ["time", "task", "operation", "Q", "T", "hart"]
+STEP_NS = 100  # one rdtime step
 
 # Event kinds in their order at one time step on one hart.
 COMPLETE, MISS, DEPLETE, THROTTLE, RELEASE, PREEMPT, RUN = range(7)
@@ -125,8 +141,10 @@ def parse_int(text, what, lineno, minimum=None):
     return value
 
 
-def read_rows(path, columns):
-    """Return (lineno, fields) for the data rows of a tab-separated file."""
+def read_rows(path, *headers):
+    """Return (header, rows) of a tab-separated file; rows are (lineno, fields).
+
+    The header row must be one of `headers`."""
     try:
         with open(path, encoding="ascii") as f:
             lines = f.read().split("\n")
@@ -142,26 +160,28 @@ def read_rows(path, columns):
         fields = line.split("\t")
         if header is None:
             header = fields
-            if header != columns:
+            if header not in headers:
                 raise InputError(
                     f"{path}: line {lineno}: header must be the columns "
-                    + ", ".join(columns)
+                    + ", ".join(headers[0])
                     + " separated by tabs"
+                    + (", optionally followed by " + ", ".join(headers[1][len(headers[0]):])
+                       if len(headers) > 1 else "")
                 )
             continue
-        if len(fields) != len(columns):
+        if len(fields) != len(header):
             raise InputError(
-                f"{path}: line {lineno}: {len(fields)} fields, expected {len(columns)}"
+                f"{path}: line {lineno}: {len(fields)} fields, expected {len(header)}"
             )
         rows.append((lineno, fields))
     if header is None:
         raise InputError(f"{path}: no header row")
-    return rows
+    return header, rows
 
 
 class Task:
     def __init__(self, index, lineno, fields):
-        name, c, t, d, offset, policy, prio, factor, every, hart = fields
+        name, c, t, d, offset, policy, prio, factor, every, hart = fields[:10]
         if not name or any(ch.isspace() for ch in name):
             raise InputError(f"line {lineno}: task name '{name}' is empty or has spaces")
         self.index = index
@@ -191,6 +211,15 @@ class Task:
             self.hart = None
         else:
             self.hart = parse_int(hart, "hart", lineno, 0)
+        # Run 2 demand in ns (None without the optional columns).
+        self.base_ns = self.charge_ns = self.over_ns = None
+        if len(fields) > 10:
+            base, charge, over = fields[10:]
+            if (p, q) != (1, 1):
+                raise InputError(f"line {lineno}: overrun factor must be 1/1 with base_ns")
+            self.base_ns = parse_int(base, "base_ns", lineno, 1)
+            self.charge_ns = parse_int(charge, "release_charge_ns", lineno, 0)
+            self.over_ns = parse_int(over, "overrun_ns", lineno, 0)
 
     def overruns(self, job):
         return self.every != 0 and job % self.every == 0
@@ -203,7 +232,8 @@ class Task:
 
 
 def read_tasks(path):
-    tasks = [Task(i, lineno, fields) for i, (lineno, fields) in enumerate(read_rows(path, COLUMNS))]
+    _, rows = read_rows(path, COLUMNS, RUN2_COLUMNS)
+    tasks = [Task(i, lineno, fields) for i, (lineno, fields) in enumerate(rows)]
     if not tasks:
         raise InputError(f"{path}: no tasks")
     names = [t.name for t in tasks]
@@ -241,7 +271,7 @@ class Action:
 
 def read_actions(path, tasks):
     by_name = {t.name: t for t in tasks}
-    rows = read_rows(path, ACTION_COLUMNS)
+    _, rows = read_rows(path, ACTION_COLUMNS)
     actions = [Action(i, lineno, fields, by_name) for i, (lineno, fields) in enumerate(rows)]
     actions.sort(key=lambda a: (a.time, a.order))
     return actions
@@ -284,9 +314,20 @@ class Job:
         self.number = number
         self.release = release
         self.deadline = deadline
-        self.left = demand  # execution still wanted
+        self.left = demand  # execution still wanted, in time units
         self.budget = budget  # None under fp
         self.missed = False
+        # With the Run 2 columns: the demand in ns, rounded up to steps once.
+        self.ns = None
+        self.ran = 0
+        if task.base_ns is not None:
+            self.ns = task.base_ns + (task.over_ns if task.overruns(number) else 0)
+            self.left = -(-self.ns // STEP_NS)
+
+    def charge(self, ns):
+        """Add a release charge; the demand is rounded up once, as a whole."""
+        self.ns += ns
+        self.left = -(-self.ns // STEP_NS) - self.ran
 
 
 class Hart:
@@ -337,6 +378,7 @@ class Hart:
         job = self.running
         if job is not None:
             job.left -= 1
+            job.ran += 1
             if job.budget is not None:
                 job.budget -= 1
         # Completion.
@@ -355,7 +397,9 @@ class Hart:
             self.emit(t, DEPLETE, job)
             self.emit(t, THROTTLE, job)
             self.ready.remove(job)
-        # Release.
+        # Release. A release of another task finds `job` running when it ran
+        # [t-1, t) and is still pending (not complete, discarded or throttled).
+        found = job if job is not None and job in self.ready and job.ns is not None else None
         for s in sorted(self.state.values(), key=lambda s: s["task"].index):
             if s["removed"] or s["next"] != t or t >= self.stop:
                 continue
@@ -370,6 +414,8 @@ class Hart:
             new = Job(task, s["jobs"], t, t + s["D"], demand, budget)
             self.ready.append(new)
             self.emit(t, RELEASE, new)
+            if found is not None and found.task is not task:
+                found.charge(found.task.charge_ns)
             s["next"] = t + s["T"]
         # Runtime changes, after every event at t.
         while self.actions and self.actions[0].time == t:

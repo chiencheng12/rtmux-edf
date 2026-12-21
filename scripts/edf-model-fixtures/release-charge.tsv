@@ -1,0 +1,10 @@
+# Run 2 columns (Task I, step 9), time in rdtime steps (100 ns), 2 harts. C is
+# only the budget. A job's demand is base_ns, plus release_charge_ns per
+# release of another task on its hart that finds it running, plus overrun_ns
+# on the jobs that overrun every selects, rounded up to steps once per job.
+name	C	T	D	offset	policy	priority	overrun factor	overrun every	hart	base_ns	release_charge_ns	overrun_ns
+t1	4	20	20	0	edf	0	1/1	5	0	300	150	200
+t2	60	100	100	0	edf	0	1/1	0	0	5000	150	0
+u1	18	50	50	0	edf	0	1/1	0	1	1500	150	0
+u2	35	70	70	0	edf	0	1/1	0	1	3000	150	0
+u3	8	80	80	0	edf	0	1/1	0	1	500	150	0

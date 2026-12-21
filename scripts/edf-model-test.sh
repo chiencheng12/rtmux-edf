@@ -54,7 +54,8 @@ w5 --harts 2
 w6 --harts 2
 w7 --harts 2
 modify-running --actions @/modify-running-actions.tsv
-remove-running --actions @/remove-running-actions.tsv'
+remove-running --actions @/remove-running-actions.tsv
+release-charge --harts 2'
 
 # Every task file in the directory is listed above.
 for f in "$fix"/*.tsv; do
@@ -203,6 +204,27 @@ expect_count remove-running ' ev=release task=t2 ' 1
 expect_count remove-running ' ev=complete task=t2 ' 0
 expect_count remove-running ' ev=complete task=t1 ' 70
 
+# Run 2 columns, in rdtime steps (release-charge.tsv):
+# - hart 0: t2 job 1 is found running by the releases of t1 at 20, 40 and 60;
+#   5,000 + 3 x 150 ns rounds up once to 55 steps (not 50 + 3 x 2), so it
+#   completes at 67. t1 job 5 wants 5 steps against a budget of 4 and
+#   depletes at 84.
+# - hart 1: the releases at 0 charge nothing; u3 job 1 completes at 50 as u1
+#   is released (a tie, no charge); u2 job 2 is found running at 80 and 100,
+#   3,300 ns = 33 steps, completes at 103; at 160 u2 job 3 is preempted, so
+#   only the running u1 job 4 is charged (completes at 167) and u2 job 3
+#   completes at 189.
+for line in 't=67 hart=0 ev=complete task=t2 job=1' \
+    't=84 hart=0 ev=throttle task=t1 job=5' \
+    't=50 hart=1 ev=complete task=u3 job=1' \
+    't=103 hart=1 ev=complete task=u2 job=2' \
+    't=167 hart=1 ev=complete task=u1 job=4' \
+    't=189 hart=1 ev=complete task=u2 job=3'; do
+    expect_count release-charge "^$line\$" 1
+done
+expect_count release-charge ' ev=throttle task=t1 ' 10
+expect_count release-charge ' ev=miss ' 0
+
 # Invalid inputs exit 2 with a message; a rejected set is valid and exits 0.
 bad()
 {
@@ -226,6 +248,8 @@ printf 'time\ttask\toperation\tQ\tT\thart\n3\tt2\tmodify\t4\t5\t0\n' >"$work/bad
 bad "modify failing admission" --actions "$work/bad-actions.tsv" "$fix/modify-running.tsv"
 printf 'time\ttask\toperation\tQ\tT\thart\n3\tt2\tremove\t-\t-\t1\n' >"$work/bad-hart.tsv"
 bad "action on another hart" --actions "$work/bad-hart.tsv" "$fix/remove-running.tsv"
+awk -F '\t' -v OFS='\t' '$1 == "t1" { $8 = "3/2" } { print }' "$fix/release-charge.tsv" >"$work/bad-factor.tsv"
+bad "overrun factor with base_ns" "$work/bad-factor.tsv"
 
 if [ "$failed" -ne 0 ]; then
     echo "edf-model-test: FAIL" >&2
