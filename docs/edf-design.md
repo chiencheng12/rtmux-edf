@@ -280,9 +280,16 @@ P_i = sum, over the other reservations j on hart h, of ceil(T_i / T_j)
 - Without the `x_i * c_ipi` term the formula is C'_i of Definitions,
   Notation, and Q_i = C'_i. Every cost appears in it once; admission adds
   nothing else, so no cost is counted twice.
-- x_i = 1 for a reservation whose release can come from another hart (any
-  run with more than one hart), else 0. This is the only cost admission
-  adds to C'_i.
+- x_i = 1 for a reservation whose release is raised from another hart,
+  else 0. Releases are raised by the per-hart release timer of the
+  reservation's own hart (Multiple harts), so no job release crosses
+  harts and x_i = 0 for every reservation; the term stays in the formula
+  for a design that raises releases from one hart. Counting it anyway
+  would cost much: the 2026-12-21 trial at `E(1, 2)` measured a `c_ipi`
+  maximum of about 126,000 instructions, about 0.5 ms per job, enough to
+  refuse W5 on hart 0.
+- The kernel's cost table (`kernel/sched/edf-costs.h`) therefore has no
+  `c_ipi` column.
 - Costs: instruction counts from the `plain` rows of `calibration.tsv` at
   shift s (Task E, step 7). The kernel uses the per-event maximum, the
   largest `max_instructions` over the 5 runs, so a job whose overhead is
