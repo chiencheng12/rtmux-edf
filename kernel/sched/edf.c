@@ -20,8 +20,10 @@
  * the other reservations on the hart (P), so admitting, modifying or removing
  * one recomputes the Q of all of them (docs/edf-design.md, Admission).
  *
- * Releases, budget accounting, enforcement and deadline ranking are not here
- * yet; an admitted thread runs at EDF_PRIO_TOP.
+ * Jobs: each hart raises its own releases (edf_release_run), ranks its runnable
+ * jobs by deadline into the dispatch band, and wakes the threads that ended
+ * their job with sched_yield() (edf_yield). Budget accounting and enforcement
+ * are not here yet.
  */
 
 #include <core/globals.h>
@@ -40,9 +42,16 @@ void nsec2timespec(struct timespec *ts, uint64_t nsec); /* sched/policy.c */
 #define EDF_TICK_NS 1000000ULL
 #define EDF_STEP_NS 100ULL
 
+/* docs/edf-design.md, States. Running is a runnable job that is current on its
+ * hart (thp->state == STATE_RUNNING); missed is an event, after which the job
+ * is discarded and the reservation waits or takes its next release.
+ */
 enum edf_state {
     EDF_FREE = 0,   /* slot unused */
     EDF_REGISTERED, /* admitted, first release not reached */
+    EDF_WAITING,    /* no pending job; blocked until the next release */
+    EDF_RUNNABLE,   /* job pending with budget left, on the ready structure */
+    EDF_DEPLETED,   /* job used its Q; throttled until the next release */
 };
 
 struct edf_res {
@@ -54,6 +63,25 @@ struct edf_res {
     uint32_t index;     /* admission order, for ties */
     uint32_t throttles; /* jobs that depleted their budget */
     enum edf_state state;
+
+    /* The current job. A modification changes q, period and budget at once but
+     * the current job keeps q_job and deadline; the next release copies them
+     * (docs/edf-design.md, Modification). Written by the owner hart, or under
+     * edf_slock before the first release.
+     */
+    uint32_t job;          /* index of the current job, from 1; 0 before */
+    uint64_t q_job;        /* Q of the current job, ns */
+    uint64_t release;      /* release time of the current job, ns */
+    uint64_t deadline;     /* release + T of the current job, ns */
+    uint64_t next_release; /* release time of the next job, ns */
+    uint64_t remaining;    /* budget the current job has left, ns */
+    uint32_t misses;       /* jobs that reached their deadline unfinished */
+
+    /* The wait edf_yield() opened: the release ends it only while parked, and
+     * only if the thread is still in that wait (wait_seq).
+     */
+    uint32_t wait_seq;
+    bool parked;
 };
 
 /* One hart's reservations as admission sees them: a slot is used when its
@@ -79,6 +107,12 @@ static kspinlock_t edf_slock = {
 };
 static struct edf_hart edf_harts[CONFIG_PROCESSORS_MAX];
 static uint32_t edf_next_index;
+
+/* Written under edf_slock, read lockless by the timer code (edf.h). */
+uint64_t edf_release_next[CONFIG_PROCESSORS_MAX] = {
+    [0 ... CONFIG_PROCESSORS_MAX - 1] = UINT64_MAX,
+};
+uint8_t edf_release_due[CONFIG_PROCESSORS_MAX];
 
 /* The hart a runmask allows when it allows exactly one, or -1 when it allows
  * none or several. The runmask is kept inverted: a set bit forbids the hart.
@@ -265,6 +299,180 @@ static struct edf_res *edf_find_locked(thread_t *thp)
     return NULL;
 }
 
+/* Whether job a ranks before job b: the earlier absolute deadline, then the
+ * lower task index, then the earlier release (docs/edf-design.md, States).
+ */
+static bool edf_before(const struct edf_res *a, const struct edf_res *b)
+{
+    if (a->deadline != b->deadline)
+        return a->deadline < b->deadline;
+    if (a->index != b->index)
+        return a->index < b->index;
+    return a->release < b->release;
+}
+
+/* A thread whose base priority has to change, collected under edf_slock and
+ * applied after it is dropped (edf_apply), since a priority change takes the
+ * dispatch lock and edf_slock is a leaf.
+ */
+struct edf_prio_change {
+    thread_t *thp;
+    uint8_t prio;
+};
+
+/* Rank hart h's runnable jobs (docs/edf-design.md, Precedence): rank r, 0 being
+ * the earliest deadline, gets dispatch priority EDF_PRIO_TOP - r. Fills out
+ * with the threads whose base priority differs from their rank's and returns
+ * how many. Jobs that are not runnable keep their priority: they are blocked.
+ * Caller holds edf_slock.
+ */
+static unsigned edf_rank_locked(const struct edf_hart *h,
+                                struct edf_prio_change out[])
+{
+    unsigned order[CONFIG_SCHED_EDF_MAX];
+    unsigned n = 0, changes = 0;
+
+    for (unsigned i = 0; i < CONFIG_SCHED_EDF_MAX; i++)
+        if (h->res[i].state == EDF_RUNNABLE)
+            order[n++] = i;
+
+    /* Insertion sort: at most CONFIG_SCHED_EDF_MAX (8) entries. */
+    for (unsigned a = 1; a < n; a++) {
+        unsigned x = order[a], b = a;
+
+        while (b > 0 && edf_before(&h->res[x], &h->res[order[b - 1]])) {
+            order[b] = order[b - 1];
+            b--;
+        }
+        order[b] = x;
+    }
+
+    for (unsigned r = 0; r < n; r++) {
+        thread_t *thp = h->res[order[r]].thp;
+        uint8_t prio = (uint8_t) (EDF_PRIO_TOP - r);
+
+        if (__atomic_load_n(&thp->real_priority, __ATOMIC_ACQUIRE) != prio) {
+            out[changes].thp = thp;
+            out[changes].prio = prio;
+            changes++;
+        }
+    }
+    return changes;
+}
+
+/* Apply the changes edf_rank_locked() collected. The caller holds no spinlock.
+ * A thread that left the class since the lock was dropped is skipped: its new
+ * policy set its priority.
+ */
+static void edf_apply(const struct edf_prio_change ch[], unsigned n)
+{
+    for (unsigned i = 0; i < n; i++) {
+        if (__atomic_load_n(&ch[i].thp->policy, __ATOMIC_RELAXED) != SCHED_EDF)
+            continue;
+        thread_set_base_prio(ch[i].thp, ch[i].prio);
+        thread_prio_update(ch[i].thp);
+    }
+}
+
+/* Publish hart's earliest pending release for its timer (edf.h). Caller holds
+ * edf_slock.
+ */
+static void edf_publish_locked(unsigned hart)
+{
+    const struct edf_hart *h = &edf_harts[hart];
+    uint64_t next = UINT64_MAX;
+
+    for (unsigned i = 0; i < CONFIG_SCHED_EDF_MAX; i++)
+        if (h->res[i].state != EDF_FREE && h->res[i].next_release < next)
+            next = h->res[i].next_release;
+    __atomic_store_n(&edf_release_next[hart], next, __ATOMIC_RELEASE);
+}
+
+/* Raise r's release that is due at or before now (docs/edf-design.md, States).
+ * Since D = T, the release is the current job's deadline: a job still runnable
+ * there missed it and is discarded (a depleted one was throttled, not missed).
+ * Whole periods that passed unseen (a release delayed past the next one) are
+ * jobs released and missed at once. The new job takes the Q and T admitted last
+ * (Modification). Caller holds edf_slock.
+ */
+static void edf_release_locked(struct edf_res *r, uint64_t now)
+{
+    uint64_t at = r->next_release;
+    uint64_t skip = (now - at) / r->period;
+
+    if (r->state == EDF_RUNNABLE)
+        r->misses++;
+    if (skip != 0) {
+        r->job += (uint32_t) skip;
+        r->misses += (uint32_t) skip;
+        at += skip * r->period;
+    }
+    r->job++;
+    r->q_job = r->q;
+    r->release = at;
+    r->deadline = at + r->period;
+    r->next_release = r->deadline;
+    r->remaining = r->q_job;
+    r->state = EDF_RUNNABLE;
+}
+
+/* A thread whose wait a release ends, collected under edf_slock. */
+struct edf_wake {
+    thread_t *thp;
+    uint32_t seq;
+};
+
+/* Raise every release due on hart cpu, re-rank it and wake the threads waiting
+ * for those releases. Runs on cpu itself with no spinlock held, from the kernel
+ * exit path or the idle loop, once the timer marked the hart
+ * (edf_release_check). Priorities are set before the wakes, so a woken job
+ * enters the ready queue at its rank.
+ */
+void edf_release_run(unsigned cpu)
+{
+    struct edf_prio_change ch[CONFIG_SCHED_EDF_MAX];
+    struct edf_wake wake[CONFIG_SCHED_EDF_MAX];
+    unsigned nch, nwake = 0;
+    unsigned long flags;
+    struct edf_hart *h;
+    uint64_t now;
+
+    if (cpu >= CONFIG_PROCESSORS_MAX)
+        return;
+    /* Cleared first, so a release that falls due meanwhile marks it again. */
+    __atomic_store_n(&edf_release_due[cpu], 0, __ATOMIC_RELEASE);
+    h = &edf_harts[cpu];
+
+    flags = kspinlock_lock_irqsave(&edf_slock);
+    now = arch_timer_now_ns(qtimeptr);
+    for (unsigned i = 0; i < CONFIG_SCHED_EDF_MAX; i++) {
+        struct edf_res *r = &h->res[i];
+
+        if (r->state == EDF_FREE || r->next_release > now)
+            continue;
+        edf_release_locked(r, now);
+        if (r->parked) {
+            r->parked = false;
+            wake[nwake].thp = r->thp;
+            wake[nwake].seq = r->wait_seq;
+            nwake++;
+        }
+    }
+    nch = edf_rank_locked(h, ch);
+    edf_publish_locked(cpu);
+    kspinlock_unlock_irqrestore(&edf_slock, flags);
+
+    edf_apply(ch, nch);
+
+    /* A failed claim means the thread already left the wait (a signal, a
+     * cancel, its exit): it runs on without this wake.
+     */
+    for (unsigned i = 0; i < nwake; i++)
+        if (thread_wake_claim_blocked(wake[i].thp, wake[i].seq, STATE_NANOSLEEP,
+                                      THREAD_WAIT_SLEEP))
+            ready(wake[i].thp);
+}
+
 /* Validate a SCHED_EDF request, in the order of docs/edf-design.md
  * "Validation". The per-hart limit (ENOSPC) and admission (EBUSY) are
  * edf_admit()'s.
@@ -324,6 +532,7 @@ int edf_admit(thread_t *thp, const struct sched_param *param)
     struct edf_res *r;
     unsigned slot = 0;
     unsigned long flags;
+    bool is_new = false;
 
     if (hart < 0 || hart >= CONFIG_PROCESSORS_MAX || !k || milli == 0)
         return EINVAL;
@@ -360,12 +569,29 @@ int edf_admit(thread_t *thp, const struct sched_param *param)
         r->index = edf_next_index++;
         r->throttles = 0;
         r->state = EDF_REGISTERED;
+        r->job = 0;
+
+        /* A reservation set with policy 8 alone takes its first release at
+         * once; the set call gives a whole set one release base instead.
+         */
+        r->next_release = arch_timer_now_ns(qtimeptr);
         h->nres++;
+        is_new = true;
     }
     r->budget = budget;
     r->period = period;
     edf_commit(h, &cand);
+    edf_publish_locked((unsigned) hart);
     kspinlock_unlock_irqrestore(&edf_slock, flags);
+
+    /* The first release is due now: mark the hart, and kick it when it is not
+     * this one. Here the kernel call's exit raises it.
+     */
+    if (is_new) {
+        __atomic_store_n(&edf_release_due[hart], 1, __ATOMIC_RELEASE);
+        if ((unsigned) hart != get_cpunum())
+            SENDIPI((unsigned) hart, IPI_RESCHED);
+    }
     return EOK;
 }
 
@@ -383,7 +609,8 @@ void edf_remove(thread_t *thp)
     flags = kspinlock_lock_irqsave(&edf_slock);
     r = edf_find_locked(thp);
     if (r) {
-        struct edf_hart *h = &edf_harts[edf_single_hart(thp->runmask)];
+        unsigned hart = (unsigned) edf_single_hart(thp->runmask);
+        struct edf_hart *h = &edf_harts[hart];
 
         h->util -= r->util;
         h->nres--;
@@ -398,8 +625,60 @@ void edf_remove(thread_t *thp)
             (void) edf_fit(&cand, k, milli);
             edf_commit(h, &cand);
         }
+        edf_publish_locked(hart); /* its pending release goes with it */
     }
     kspinlock_unlock_irqrestore(&edf_slock, flags);
+}
+
+/* sched_yield() by an EDF thread ends its current job (docs/edf-design.md,
+ * States: running -> waiting) and blocks the thread until its next release.
+ * Returns false when act holds no reservation, so the yield is an ordinary one.
+ *
+ * No re-ranking is needed: the job leaves the runnable set, which keeps the
+ * order of the others, and every one of them still outranks every non-EDF
+ * thread. The release re-ranks the hart.
+ *
+ * The thread waits in STATE_NANOSLEEP through the lockless sleep wait that
+ * ksys_timer_timeout uses (kernel/time/timer.c), so a signal, a cancel or the
+ * thread's exit ends the wait by the paths that already handle that state. The
+ * release ends it by claiming the wait on the owner hart.
+ */
+bool edf_yield(thread_t *act)
+{
+    unsigned long flags;
+    struct edf_res *r;
+
+    if (PENDCAN(tls_flags_load(act))) {
+        SETKIP_FUNC(act, act->process->canstub);
+        return true;
+    }
+
+    flags = kspinlock_lock_irqsave(&edf_slock);
+    r = edf_find_locked(act);
+    if (!r) {
+        kspinlock_unlock_irqrestore(&edf_slock, flags);
+        return false;
+    }
+
+    /* A job ends here. A thread woken early from its wait (a signal) that
+     * yields again only goes back to waiting for the same release.
+     */
+    if (r->state == EDF_RUNNABLE)
+        r->state = EDF_WAITING;
+
+    /* Open the wait under the lock, so the release sees which one to end. */
+    thread_wake_open(act, THREAD_WAIT_SLEEP);
+    r->wait_seq = thread_wake_seq(act);
+    r->parked = true;
+    kspinlock_unlock_irqrestore(&edf_slock, flags);
+
+    act->args.to.timeptr = NULL; /* no time left to write back */
+    SETKSTATUS(act, EOK);
+    inject_block_stall(act);
+    act->state = STATE_NANOSLEEP;
+    _TRACE_TH_EMIT_STATE(act, NANOSLEEP);
+    block();
+    return true;
 }
 
 /* Fill the get side of the ABI (docs/edf-design.md): C and T as set, the hart

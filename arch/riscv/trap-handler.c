@@ -20,6 +20,7 @@
  */
 
 #include <core/globals.h>
+#include <edf.h>
 #include <rt-heap.h>
 #include <cpu-inline.h>
 #include <sbi.h>
@@ -1334,10 +1335,12 @@ void strap_handler_c(CPU_REGISTERS *regs)
          * and dispatches a thread they woke that outranks this one. A call
          * such as MsgCurrent can also leave a priority update queued on this
          * hart. Settle it before returning to U-mode, where act->reg is the
-         * frame kernel_exit resumes.
+         * frame kernel_exit resumes. An EDF release that fell due during the
+         * call (or the first one an admission marked) is raised there too.
          */
         if (!from_smode &&
             (clock_catch_up_due(get_cpunum()) ||
+             edf_release_pending(get_cpunum()) ||
              atomic_load_explicit(&prio_defer_pending[get_cpunum()],
                                   memory_order_relaxed)))
             switch_pending = true;
