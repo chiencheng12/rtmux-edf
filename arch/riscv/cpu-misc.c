@@ -8,6 +8,7 @@
 /* RISC-V CPU-specific kernel functions. */
 
 #include <core/globals.h>
+#include <edf.h>
 #include <sys/storage.h>
 #include <sbi.h>
 #include <cpu-inline.h>
@@ -685,6 +686,20 @@ void cpu_idle(unsigned cpu)
              */
             if (pcpu_array[cpu].pc_idle_thp)
                 set_active_thread(cpu, pcpu_array[cpu].pc_idle_thp);
+
+            /* An EDF release due on this hart wakes its thread here, inside a
+             * counted kernel call with interrupts on, as the timer drain below
+             * runs; the next pass picks the woken thread.
+             */
+            if (edf_release_pending(cpu)) {
+                in_kcall_inc();
+                in_kcall_phase(IN_KCALL_PHASE_TIMER);
+                interrupt_enable();
+                edf_release_run(cpu);
+                interrupt_disable();
+                in_kcall_dec();
+                continue;
+            }
 
             /* Deferred-timer-work drain — same as kernel_exit. timer_pending
              * needs INKERNEL_NOW set, so bump in_kcall to satisfy that.
@@ -1391,6 +1406,22 @@ static void arch_timer_program_next(struct qtime_entry *qtp, int idle)
                 rearm_log_note(REARM_BACKLOG, now, next, delta_ns);
         }
     }
+
+#ifdef CONFIG_SCHED_EDF
+    /* Every hart trims to its own next EDF release (docs/edf-design.md,
+     * Enforcement) and marks one already due, for the kernel exit path to raise
+     * (edf_release_run). An overdue release keeps the delta, for the reason
+     * given above.
+     */
+    {
+        uint64_t now = arch_timer_now_ns(qtp);
+        uint64_t rel = edf_next_release(get_cpunum());
+
+        edf_release_check(get_cpunum(), now);
+        if (rel > now && rel - now < delta_ns)
+            delta_ns = rel - now;
+    }
+#endif
 
     /* qtp->flags lives in the shared syspage and is updated by every CPU on
      * every reprogram; use atomic RMW so a sibling CPU's update can't clobber

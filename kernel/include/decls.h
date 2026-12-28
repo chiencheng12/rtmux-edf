@@ -155,6 +155,8 @@ void rdecl timer_deadline_invalidate(void);
 #define CLOCK_OWNER_SS 3
 #define CLOCK_OWNER_TOD 4
 #define CLOCK_OWNER_STALL 5
+#define CLOCK_OWNER_EDF 6 /* the hart's next EDF release (CONFIG_SCHED_EDF) */
+#define CLOCK_OWNER_LAST CLOCK_OWNER_EDF
 
 /* Earliest absolute monotonic-ns deadline idle timer programming must not sleep
  * past on the given hart, across every owner that still needs a wakeup there.
@@ -162,7 +164,7 @@ void rdecl timer_deadline_invalidate(void);
  * The timer wheel, sporadic-server replenishment, TOD adjustment, and the stall
  * detector are all serviced only by the boot CPU, so they contribute only when
  * cpu == boot_cpunum; the round-robin timeslice is per-hart and always uses the
- * given cpu's running thread.
+ * given cpu's running thread, and so is the next EDF release.
  *
  * Returns all-ones when no owner needs a wakeup on that hart. When owner is
  * non-NULL it receives the winning CLOCK_OWNER_* tag. When cands is non-NULL it

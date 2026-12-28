@@ -39,6 +39,48 @@ int edf_param_ok(thread_t *thp, const struct sched_param *param);
 int edf_admit(thread_t *thp, const struct sched_param *param);
 void edf_remove(thread_t *thp);
 void edf_get_param(thread_t *thp, struct sched_param *param);
+bool edf_yield(thread_t *act);
+
+/* Releases (docs/edf-design.md, Enforcement). Each hart's earliest pending
+ * release, in arch_timer_now_ns() ns (all ones when it has none), is read
+ * lockless by its timer code; the timer marks the hart once it is due, and the
+ * hart raises the releases in edf_release_run() on its way out of the kernel or
+ * in its idle loop.
+ */
+extern uint64_t edf_release_next[CONFIG_PROCESSORS_MAX];
+extern uint8_t edf_release_due[CONFIG_PROCESSORS_MAX];
+
+static inline uint64_t edf_next_release(unsigned cpu)
+{
+    return __atomic_load_n(&edf_release_next[cpu], __ATOMIC_ACQUIRE);
+}
+
+static inline bool edf_release_pending(unsigned cpu)
+{
+    return __atomic_load_n(&edf_release_due[cpu], __ATOMIC_ACQUIRE) != 0;
+}
+
+/* Called from the timer interrupt of hart cpu with the time it read. */
+static inline void edf_release_check(unsigned cpu, uint64_t now)
+{
+    if (edf_next_release(cpu) <= now)
+        __atomic_store_n(&edf_release_due[cpu], 1, __ATOMIC_RELEASE);
+}
+
+void edf_release_run(unsigned cpu);
+
+#else /* !CONFIG_SCHED_EDF */
+
+static inline bool edf_release_pending(unsigned cpu)
+{
+    (void) cpu;
+    return false;
+}
+
+static inline void edf_release_run(unsigned cpu)
+{
+    (void) cpu;
+}
 
 #endif /* CONFIG_SCHED_EDF */
 

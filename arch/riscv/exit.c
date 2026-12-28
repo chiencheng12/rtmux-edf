@@ -25,6 +25,7 @@
  */
 
 #include <core/globals.h>
+#include <edf.h>
 #include <rt-heap.h>
 #include <stdatomic.h>
 #include "sbi.h" /* sbi_ecall_console_putc — kprintf-bypass diagnostic */
@@ -400,6 +401,16 @@ void __attribute__((noreturn)) kernel_exit(void)
             rt_heap_ctx_leave(get_cpunum(), heap_ctx);
             atomic_store_explicit(&timer_drain_busy, 0, memory_order_release);
             if (get_active_thread(get_cpunum()) != thp)
+                continue;
+        }
+
+        /* An EDF release fell due on this hart (the timer marked it, or an
+         * admission did): raise it here, in the same context as the drain
+         * above, and dispatch the job it woke if that one outranks thp.
+         */
+        if (edf_release_pending(cpu)) {
+            edf_release_run(cpu);
+            if (get_active_thread(cpu) != thp)
                 continue;
         }
 

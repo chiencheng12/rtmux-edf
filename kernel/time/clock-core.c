@@ -6,6 +6,7 @@
  */
 
 #include <core/globals.h>
+#include <edf.h>
 #include <stdatomic.h>
 
 #define RESCHED_TIMESLICE 0x1 /* Timeslice is exhausted */
@@ -166,6 +167,12 @@ const struct sigevent *clock_handler(void *dummy, int id)
         ss_replenish_time <= (qtp->nsec + elapsed_nsec - carried)) {
         reschedl |= RESCHED_SCHEDULE;
     }
+
+    /* An EDF release found due by the re-arm at the top (arch_timer_reload) is
+     * raised on the way out of this trap: send the thread through kernel_exit.
+     */
+    if (edf_release_pending(get_cpunum()))
+        reschedl |= RESCHED_SCHEDULE;
 
     my_cpu = get_cpunum();
     my_inkernel = get_inkernel();
@@ -392,8 +399,8 @@ const struct sigevent *clock_handler(void *dummy, int id)
                  * in the minimum, not just the one that currently wins.
                  */
                 unsigned owner;
-                uint64_t cands[CLOCK_OWNER_STALL + 1];
-                for (unsigned i = 0; i <= CLOCK_OWNER_STALL; i++)
+                uint64_t cands[CLOCK_OWNER_LAST + 1];
+                for (unsigned i = 0; i <= CLOCK_OWNER_LAST; i++)
                     cands[i] = ~(uint64_t) 0;
                 uint64_t dl = clock_next_deadline(qtp, my_cpu, &owner, cands);
                 if (dl != ~(uint64_t) 0)
@@ -402,8 +409,7 @@ const struct sigevent *clock_handler(void *dummy, int id)
                         (unsigned long) (dl > qtp->nsec ? dl - qtp->nsec : 0));
                 else
                     kprintf("[deadline] owner=none (tickless-eligible)\n");
-                for (unsigned i = CLOCK_OWNER_TIMER; i <= CLOCK_OWNER_STALL;
-                     i++)
+                for (unsigned i = CLOCK_OWNER_TIMER; i <= CLOCK_OWNER_LAST; i++)
                     if (cands[i] != ~(uint64_t) 0)
                         kprintf("[deadline]   cand owner=%u in=%lu ns\n", i,
                                 (unsigned long) (cands[i] > qtp->nsec
@@ -450,6 +456,7 @@ const struct sigevent *clock_handler(void *dummy, int id)
  *   sporadic server the next pending replenishment
  *   TOD adjustment  the next tick of an in-progress adjtime convergence
  *   stall detector  the heartbeat-silence watchdog window
+ *   EDF release     the hart's next release (CONFIG_SCHED_EDF)
  *
  * All candidates are expressed in the same monotonic since-boot nanosecond base
  * as arch_timer_now_ns(). The function only reads shared state (no locks, no
@@ -549,6 +556,11 @@ uint64_t rdecl clock_next_deadline(systime_t *qtp,
             deadline_min(&best, &who, now + slice, CLOCK_OWNER_RR, cands);
         }
     }
+
+#ifdef CONFIG_SCHED_EDF
+    /* EDF releases are per hart too: each hart raises its own. */
+    deadline_min(&best, &who, edf_next_release(cpu), CLOCK_OWNER_EDF, cands);
+#endif
 
     if (owner)
         *owner = who;

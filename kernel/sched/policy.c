@@ -450,6 +450,11 @@ int kdecl ksys_sched_yield(thread_t *act, struct kcall_args_null *kap)
      */
     (void) kap;
     SETKSTATUS(act, EOK);
+#ifdef CONFIG_SCHED_EDF
+    /* For an EDF thread the call ends its job (docs/edf-design.md, States). */
+    if (act->policy == SCHED_EDF && edf_yield(act))
+        return ENOERROR;
+#endif
     yield();
 
     /* FIFO may already have switched. Other policies set TIMESLICE and
