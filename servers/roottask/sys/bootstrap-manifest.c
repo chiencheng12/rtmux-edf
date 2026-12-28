@@ -187,6 +187,15 @@ static const bootstrap_cap_grant_t bootstrap_cap_manifest[] = {
         .priv_caps = RTMUX_PRIV_CAP_IRQ,
         .flags = BOOTSTRAP_GRANT_STEADY_STATE,
     },
+    /* The EDF admission fixture (docs/edf-design.md): SCHED_EDF needs
+     * RTMUX_PRIV_CAP_SCHED, as the privileged band 64-71 does.
+     */
+    {
+        .server = "edf-admit",
+        .exec_path = "/bin/edf-admit",
+        .priv_caps = RTMUX_PRIV_CAP_SCHED,
+        .flags = BOOTSTRAP_GRANT_STEADY_STATE,
+    },
 };
 
 static int manifest_fail(const char **diag, const char *why, int error)

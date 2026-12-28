@@ -51,6 +51,7 @@ NEEDS_INSTRUMENTATION=0
 NEEDS_DEBUG_INJECT=0
 NEEDS_STALL_DETECTOR=0
 NEEDS_SYSLOG_SMALL=0
+NEEDS_SCHED_EDF=0
 EMU_BUILD_DIR=
 LKL_EXT4_IMG=
 IMAGE_DIR=
@@ -1996,7 +1997,7 @@ fi
 # anchored suite marker).
 PASS_GREP=-F
 case "$MODE" in
-    syscall-testing|posix-cap-boundary|least-privilege-manifest|boot-manifest|loader-negative|rt-check|pi-inversion-xfail|rcu-lookup-measure|revoke-stress|smp-invariants|interactive-smoke|ipc-roundtrip|ipc-priority-donation|irq-notify|irq-notify-suppress|gpio-latency|fault-recovery|monotonic-time|rr-fairness|sporadic-budget|edf-calib|edf-calib-harts|logger-restart|preempt-latency|mutex-wake|mutex-uncontended|ipc-contention|serial-unblock|shutdown-sync-wedge|leak-gate|spawn-storm|crash-storm|rt-abuse|soak)
+    syscall-testing|posix-cap-boundary|least-privilege-manifest|boot-manifest|loader-negative|rt-check|pi-inversion-xfail|rcu-lookup-measure|revoke-stress|smp-invariants|interactive-smoke|ipc-roundtrip|ipc-priority-donation|irq-notify|irq-notify-suppress|gpio-latency|fault-recovery|monotonic-time|rr-fairness|sporadic-budget|edf-calib|edf-calib-harts|edf-admit|logger-restart|preempt-latency|mutex-wake|mutex-uncontended|ipc-contention|serial-unblock|shutdown-sync-wedge|leak-gate|spawn-storm|crash-storm|rt-abuse|soak)
         BEGIN_MARKER="RTMux ${MODE}: BEGIN"
         PASS_MARKER="RTMux ${MODE}: PASS"
         FAIL_MARKER="RTMux ${MODE}: FAIL"
@@ -2614,13 +2615,21 @@ if [ "$MODE" = "no-plic" ]; then
     BAD_RE="$RTMUX_CRASH_RE|$RTMUX_SYMBOL_RE"
 fi
 
+# Modes that need the opt-in EDF class get a kernel built with it; the default
+# configuration keeps it off.
+case "$MODE" in
+edf-admit)
+    NEEDS_SCHED_EDF=1
+    ;;
+esac
+
 # spawn-storm --procs measures teardown cost, which only an instrumented kernel
 # reports (pshut and irqoff lines from clock_handler).
 [ -n "$PROCS" ] && NEEDS_INSTRUMENTATION=1
 
 if [ "$NEEDS_LKL_SERVERS" -eq 1 ] || [ "$NEEDS_INSTRUMENTATION" -eq 1 ] ||
    [ "$NEEDS_DEBUG_INJECT" -eq 1 ] || [ "$NEEDS_STALL_DETECTOR" -eq 1 ] ||
-   [ "$NEEDS_SYSLOG_SMALL" -eq 1 ]; then
+   [ "$NEEDS_SYSLOG_SMALL" -eq 1 ] || [ "$NEEDS_SCHED_EDF" -eq 1 ]; then
     EMU_BUILD_DIR="${LKL_REGRESS_BUILD_DIR:-$TOP_DIR/build/lkl-regress}"
     IMAGE_DIR="$EMU_BUILD_DIR/images"
     NVME_IMG="$IMAGE_DIR/nvme.img"
@@ -2688,6 +2697,23 @@ if [ "$NEEDS_LKL_SERVERS" -eq 1 ] || [ "$NEEDS_INSTRUMENTATION" -eq 1 ] ||
             printf '\nCONFIG_INSTRUMENTATION=y\n' >>.config
         fi
         rm -f .config.bak
+    fi
+    if [ "$NEEDS_SCHED_EDF" -eq 1 ] &&
+       ! grep -q '^CONFIG_SCHED_EDF=y$' .config; then
+        if [ "$RESTORE_CONFIG" -eq 0 ]; then
+            CONFIG_SAVE="$(mktemp /tmp/rtmux-config.XXXXXX)"
+            AUTOCONF_SAVE="$(mktemp /tmp/rtmux-autoconf.XXXXXX)"
+            cp .config "$CONFIG_SAVE"
+            if [ -f "$AUTOCONF_H" ]; then
+                cp "$AUTOCONF_H" "$AUTOCONF_SAVE"
+                HAD_AUTOCONF=1
+            fi
+            RESTORE_CONFIG=1
+        fi
+
+        sed -i -e '/^CONFIG_SCHED_EDF=/d' -e '/^# CONFIG_SCHED_EDF is not set$/d' \
+            -e '/^CONFIG_SCHED_EDF_MAX=/d' .config
+        printf '\nCONFIG_SCHED_EDF=y\nCONFIG_SCHED_EDF_MAX=8\n' >>.config
     fi
     for feature in DEBUG_INJECT LOCK_DEBUG; do
         [ "$NEEDS_DEBUG_INJECT" -eq 1 ] || continue
