@@ -785,6 +785,17 @@ if test "$rtmux_run" = "edf-calib-instr"; then
     exec /bin/sh -i
 fi
 
+# EDF admission cases (Task H), then the job check (Task G, step G2). Needs a
+# kernel built with CONFIG_SCHED_EDF and rtmux.icount= on the command line.
+if test "$rtmux_run" = "edf-admit"; then
+    echo "RTMux edf-admit: BEGIN"
+    /bin/edf-admit && /bin/edf-admit --release
+    report_rc edf-admit $?
+    shutdown -h
+    sleep 1
+    exec /bin/sh -i
+fi
+
 # Channel-routed IRQ unified-wait fixture (needs the virtio-mmio resource server
 # for the goldfish-rtc delegation, so it runs after the bus is up).
 if test "$rtmux_run" = "irq-notify"; then

@@ -14,6 +14,7 @@ crash-inject    # waived: needs a gdb stub and a deliberately crashed guest (--g
 crash-inject-shutdown    # waived: as crash-inject, for a guest that crashes and powers off
 crash-storm
 debug-inject
+edf-admit    # waived: run by check-edf, which Task H adds with edf-admit.expect
 edf-calib
 edf-calib-harts
 edf-calib-instr
