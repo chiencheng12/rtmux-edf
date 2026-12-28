@@ -1,0 +1,4 @@
+# (2,5),(4,7) under EDF; task 2 is removed while its first job runs (remove-running-actions.tsv)
+name	C	T	D	offset	policy	priority	overrun factor	overrun every	hart
+t1	2	5	5	0	edf	0	1/1	0	0
+t2	4	7	7	0	edf	0	1/1	0	0

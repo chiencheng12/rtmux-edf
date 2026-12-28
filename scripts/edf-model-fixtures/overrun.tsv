@@ -1,0 +1,4 @@
+# (2,5),(4,7) under EDF; every job of task 1 runs 3 against a budget of 2
+name	C	T	D	offset	policy	priority	overrun factor	overrun every	hart
+t1	2	5	5	0	edf	0	3/2	1	0
+t2	4	7	7	0	edf	0	1/1	0	0
