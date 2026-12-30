@@ -706,6 +706,14 @@ void rdecl sched_account_switch(thread_t *next)
                     ;
             }
         }
+#ifdef CONFIG_SCHED_EDF
+        /* The EDF job's budget, at ns resolution (docs/edf-design.md,
+         * Enforcement). edf_charge finds the reservation under edf_slock, so a
+         * removal on another hart is never charged after it.
+         */
+        if (act->policy == SCHED_EDF)
+            edf_charge(act, delta);
+#endif
     }
     if (act && act != next) {
         uint8_t st = act->state;

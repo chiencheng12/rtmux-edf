@@ -159,8 +159,10 @@ enum lock_class {
                             */
     LOCK_CLASS_EDF,        /* EDF reservation tables (edf_slock,
                             * kernel/sched/edf.c): a leaf, taken with no
-                            * lock held by admission, removal and the
-                            * offline check, and holding nothing else.
+                            * lock held by admission, removal, the
+                            * offline check, the release and the yield,
+                            * and under any caller lock by the CPU-time
+                            * billing (edf_charge); it holds nothing else.
                             */
     LOCK_CLASS_DEBUG,      /* debugger interlock */
 

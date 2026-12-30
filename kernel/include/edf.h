@@ -41,6 +41,9 @@ void edf_remove(thread_t *thp);
 void edf_get_param(thread_t *thp, struct sched_param *param);
 bool edf_yield(thread_t *act);
 
+/* Billing (dispatch.c): charge a stretch act ran to its current job. */
+void edf_charge(thread_t *act, uint64_t delta);
+
 /* Releases (docs/edf-design.md, Enforcement). Each hart's earliest pending
  * release, in arch_timer_now_ns() ns (all ones when it has none), is read
  * lockless by its timer code; the timer marks the hart once it is due, and the

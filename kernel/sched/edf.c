@@ -22,8 +22,12 @@
  *
  * Jobs: each hart raises its own releases (edf_release_run), ranks its runnable
  * jobs by deadline into the dispatch band, and wakes the threads that ended
- * their job with sched_yield() (edf_yield). Budget accounting and enforcement
- * are not here yet.
+ * their job with sched_yield() (edf_yield).
+ *
+ * Accounting: the CPU-time billing of dispatch.c charges each stretch an EDF
+ * thread runs to its current job (edf_charge), on the thread's own hart. The
+ * release and the yield bill the running thread first, so a job is charged
+ * exactly the time it ran. Enforcement of the budget is not here yet.
  */
 
 #include <core/globals.h>
@@ -75,6 +79,7 @@ struct edf_res {
     uint64_t deadline;     /* release + T of the current job, ns */
     uint64_t next_release; /* release time of the next job, ns */
     uint64_t remaining;    /* budget the current job has left, ns */
+    uint64_t used;         /* time charged to the current job, ns */
     uint32_t misses;       /* jobs that reached their deadline unfinished */
 
     /* The wait edf_yield() opened: the release ends it only while parked, and
@@ -413,7 +418,29 @@ static void edf_release_locked(struct edf_res *r, uint64_t now)
     r->deadline = at + r->period;
     r->next_release = r->deadline;
     r->remaining = r->q_job;
+    r->used = 0;
     r->state = EDF_RUNNABLE;
+}
+
+/* Charge delta ns, a stretch of act's that just ended, to act's current job
+ * (docs/edf-design.md, Enforcement: billing). Called by sched_account_switch()
+ * on act's own hart with interrupts off, possibly under a dispatch lock, which
+ * the leaf edf_slock may nest in. Only a runnable job is charged: a thread
+ * running without a job (woken early from its wait, or not yet released) uses
+ * no budget. The remaining budget stops at 0; acting on that is enforcement's.
+ */
+void edf_charge(thread_t *act, uint64_t delta)
+{
+    unsigned long flags;
+    struct edf_res *r;
+
+    flags = kspinlock_lock_irqsave(&edf_slock);
+    r = edf_find_locked(act);
+    if (r && r->state == EDF_RUNNABLE) {
+        r->used += delta;
+        r->remaining = r->remaining > delta ? r->remaining - delta : 0;
+    }
+    kspinlock_unlock_irqrestore(&edf_slock, flags);
 }
 
 /* A thread whose wait a release ends, collected under edf_slock. */
@@ -433,7 +460,7 @@ void edf_release_run(unsigned cpu)
     struct edf_prio_change ch[CONFIG_SCHED_EDF_MAX];
     struct edf_wake wake[CONFIG_SCHED_EDF_MAX];
     unsigned nch, nwake = 0;
-    unsigned long flags;
+    unsigned long flags, sie;
     struct edf_hart *h;
     uint64_t now;
 
@@ -443,6 +470,12 @@ void edf_release_run(unsigned cpu)
     __atomic_store_n(&edf_release_due[cpu], 0, __ATOMIC_RELEASE);
     h = &edf_harts[cpu];
 
+    /* Bill the running thread first, so the time before the release goes to the
+     * job that ran it, not to the one the release starts. Billing takes
+     * edf_slock itself, so it comes before the lock.
+     */
+    sie = interrupt_save();
+    sched_account_current();
     flags = kspinlock_lock_irqsave(&edf_slock);
     now = arch_timer_now_ns(qtimeptr);
     for (unsigned i = 0; i < CONFIG_SCHED_EDF_MAX; i++) {
@@ -461,6 +494,7 @@ void edf_release_run(unsigned cpu)
     nch = edf_rank_locked(h, ch);
     edf_publish_locked(cpu);
     kspinlock_unlock_irqrestore(&edf_slock, flags);
+    interrupt_restore(sie);
 
     edf_apply(ch, nch);
 
@@ -645,7 +679,7 @@ void edf_remove(thread_t *thp)
  */
 bool edf_yield(thread_t *act)
 {
-    unsigned long flags;
+    unsigned long flags, sie;
     struct edf_res *r;
 
     if (PENDCAN(tls_flags_load(act))) {
@@ -653,10 +687,16 @@ bool edf_yield(thread_t *act)
         return true;
     }
 
+    /* Bill the job up to its end before it stops being runnable, so its last
+     * stretch is charged to it (edf_charge charges only a runnable job).
+     */
+    sie = interrupt_save();
+    sched_account_current();
     flags = kspinlock_lock_irqsave(&edf_slock);
     r = edf_find_locked(act);
     if (!r) {
         kspinlock_unlock_irqrestore(&edf_slock, flags);
+        interrupt_restore(sie);
         return false;
     }
 
@@ -671,6 +711,7 @@ bool edf_yield(thread_t *act)
     r->wait_seq = thread_wake_seq(act);
     r->parked = true;
     kspinlock_unlock_irqrestore(&edf_slock, flags);
+    interrupt_restore(sie);
 
     act->args.to.timeptr = NULL; /* no time left to write back */
     SETKSTATUS(act, EOK);
