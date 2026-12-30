@@ -536,6 +536,11 @@ void edf_run(unsigned cpu)
     unsigned long flags, sie;
     thread_t *act, *deplete = NULL;
     uint64_t now, exp = UINT64_MAX;
+#if defined(CONFIG_INSTRUMENTATION)
+    uint32_t rel_res[CONFIG_SCHED_EDF_MAX], rel_job[CONFIG_SCHED_EDF_MAX];
+    uint32_t dep_res = 0, dep_job = 0;
+    unsigned nrel = 0;
+#endif
     struct edf_hart *h;
     struct edf_res *r;
 
@@ -561,6 +566,11 @@ void edf_run(unsigned cpu)
         if (r->state == EDF_FREE || r->next_release > now)
             continue;
         edf_release_locked(r, now);
+#if defined(CONFIG_INSTRUMENTATION)
+        rel_res[nrel] = r->index;
+        rel_job[nrel] = r->job;
+        nrel++;
+#endif
         if (r->parked || r->held) {
             wake[nwake].thp = r->thp;
             wake[nwake].seq = r->wait_seq;
@@ -577,6 +587,10 @@ void edf_run(unsigned cpu)
         r->throttles++;
         r->held = true;
         deplete = act;
+#if defined(CONFIG_INSTRUMENTATION)
+        dep_res = r->index;
+        dep_job = r->job;
+#endif
     } else if (r && r->state == EDF_RUNNABLE) {
         exp = now + r->remaining;
     }
@@ -594,6 +608,17 @@ void edf_run(unsigned cpu)
 
     edf_apply(ch, nch);
 
+#if defined(CONFIG_INSTRUMENTATION)
+    /* One event per release (whole periods skipped at once give one, for the
+     * job raised), then the depletion of the running job (Task G, step 8).
+     */
+    for (unsigned i = 0; i < nrel; i++)
+        _TRACE_SYS_EMIT_EDF(RTMUX_TRACE_SYS_EDF_RELEASE, rel_res[i],
+                            rel_job[i]);
+    if (deplete)
+        _TRACE_SYS_EMIT_EDF(RTMUX_TRACE_SYS_EDF_DEPLETE, dep_res, dep_job);
+#endif
+
     /* A failed claim means the thread already left the wait (a signal, a
      * cancel, its exit): it runs on without this wake.
      */
@@ -607,8 +632,13 @@ void edf_run(unsigned cpu)
     for (unsigned i = 0; i < norphan; i++)
         edf_unhold(orphan[i]);
 
-    if (deplete)
+    if (deplete) {
+        /* The throttle: the job's thread leaves the ready structure. */
+#if defined(CONFIG_INSTRUMENTATION)
+        _TRACE_SYS_EMIT_EDF(RTMUX_TRACE_SYS_EDF_THROTTLE, dep_res, dep_job);
+#endif
         unready(deplete, STATE_WAITPAGE);
+    }
 }
 
 /* Validate a SCHED_EDF request, in the order of docs/edf-design.md

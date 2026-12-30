@@ -208,7 +208,14 @@ enum {
 #define RTMUX_TRACE_SYS_FUNC_EXIT (0x0000000b)
 #define RTMUX_TRACE_SYS_SLOG (0x0000000c)
 #define RTMUX_TRACE_SYS_PI_BOOST (0x0000000d)
-#define RTMUX_TRACE_SYS_LAST RTMUX_TRACE_SYS_PI_BOOST
+/* Opt-in EDF (CONFIG_SCHED_EDF, docs/edf-design.md, Enforcement): a job's
+ * release, the depletion of its budget, and its throttle. d1 is the
+ * reservation's index (its admission order), d2 the job index from 1.
+ */
+#define RTMUX_TRACE_SYS_EDF_RELEASE (0x0000000e)
+#define RTMUX_TRACE_SYS_EDF_DEPLETE (0x0000000f)
+#define RTMUX_TRACE_SYS_EDF_THROTTLE (0x00000010)
+#define RTMUX_TRACE_SYS_LAST RTMUX_TRACE_SYS_EDF_THROTTLE
 
 #define RTMUX_TRACE_COMM_SMSG (0x00000000)
 #define RTMUX_TRACE_COMM_SNOTIFICATION (0x00000001)

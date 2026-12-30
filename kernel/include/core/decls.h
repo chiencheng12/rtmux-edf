@@ -397,6 +397,7 @@ void add_ktrace_int_exit(intr_level_t *);
 void trace_emit_irq_claim(intr_level_t *, interrupt_t *);
 void trace_emit_ist_dispatch(interrupt_t *, thread_t *);
 void trace_emit_pi_boost(thread_t *, unsigned, unsigned);
+void trace_emit_edf(unsigned, uint32_t, uint32_t);
 void trace_emit_kcall(uint32_t, uint32_t, unsigned, uint64_t);
 int trace_read_cmd(thread_t *, const uint32_t *, uint32_t *, unsigned);
 int trace_read_user(thread_t *, const void *, void *, size_t);

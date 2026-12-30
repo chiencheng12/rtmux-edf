@@ -252,6 +252,10 @@ int em_event(tracebuf_t *);
         _TRACE_ENTER_SYSTEM)                                \
         trace_emit_pi_boost((thp), (oldp), (newp));
 
+#define _TRACE_SYS_EMIT_EDF(ev, res, job)                    \
+    if (trace_masks.system_mask[(ev)] & _TRACE_ENTER_SYSTEM) \
+        trace_emit_edf((ev), (res), (job));
+
 /* Interrupt-to-IST latency hooks: trap-side claim to interrupt_wait return. */
 #define _TRACE_IRQ_CLAIM(lp, itp) trace_emit_irq_claim((lp), (itp))
 #define _TRACE_IST_DISPATCH(itp, thp) trace_emit_ist_dispatch((itp), (thp))
@@ -341,6 +345,11 @@ int em_event(tracebuf_t *);
         (void) (thp);                             \
         (void) (oldp);                            \
         (void) (newp);                            \
+    } while (0)
+#define _TRACE_SYS_EMIT_EDF(ev, res, job) \
+    do {                                  \
+        (void) (res);                     \
+        (void) (job);                     \
     } while (0)
 #define _TRACE_IRQ_CLAIM(lp, itp) \
     do {                          \

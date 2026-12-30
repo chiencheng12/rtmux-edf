@@ -1142,6 +1142,18 @@ void trace_emit_pi_boost(thread_t *thp, unsigned old_prio, unsigned new_prio)
     (void) add_trace_event(header, 0, pid_tid, old_new);
 }
 
+/* An EDF job event (RTMUX_TRACE_SYS_EDF_*): the reservation index and the job
+ * index, emitted by the job's own hart with no spinlock held (edf_run).
+ */
+void trace_emit_edf(unsigned ev, uint32_t res, uint32_t job)
+{
+    uint32_t header;
+
+    header =
+        _TRACE_MAKE_CODE(get_cpunum(), _TRACE_STRUCT_S, _TRACE_SYSTEM_C, ev);
+    (void) add_trace_event(header, 0, res, job);
+}
+
 /* Emit a KER_CALL-class exit event carrying the kernel-side cost of one call.
  *
  * The event number is _TRACE_MAX_KER_CALL_NUM + the kcall number, which is the
@@ -1704,6 +1716,13 @@ void trace_emit_address(thread_t *thp, uint32_t vaddr)
 }
 
 #else
+
+void trace_emit_edf(unsigned ev, uint32_t res, uint32_t job)
+{
+    (void) ev;
+    (void) res;
+    (void) job;
+}
 
 void trace_emit_pi_boost(thread_t *thp, unsigned old_prio, unsigned new_prio)
 {
