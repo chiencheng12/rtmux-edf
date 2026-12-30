@@ -256,6 +256,13 @@ Thread lifecycle:
   reservation clears its pending expiry. The delay is at most the longest
   kernel call (`c_kmax`); `edf-enforce` measures it with a large
   `msg_readiov` (Task G). **[E]**
+- Depletion (Task G): the depleted thread waits in `STATE_WAITPAGE`, which
+  nothing else in the kernel enters. It is entered outside any kernel call
+  and `force_ready()` leaves it, so no signal, cancel or timeout ends the
+  wait and writes a kernel call's error into the registers of a thread
+  stopped in user mode. Only the release, or the removal of the
+  reservation (through its own hart), readies it; a kill or a stop takes
+  effect then.
 - Trace: under `CONFIG_INSTRUMENTATION`, one event per release, deplete and
   throttle, with the reservation and job index in its data words.
 

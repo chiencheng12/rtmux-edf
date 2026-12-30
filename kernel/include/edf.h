@@ -41,49 +41,86 @@ void edf_remove(thread_t *thp);
 void edf_get_param(thread_t *thp, struct sched_param *param);
 bool edf_yield(thread_t *act);
 
-/* Billing (dispatch.c): charge a stretch act ran to its current job. */
+/* Billing (dispatch.c): charge a stretch act ran to its current job, and start
+ * the stretch of next on this hart at start.
+ */
 void edf_charge(thread_t *act, uint64_t delta);
+void edf_stretch_begin(thread_t *next, uint64_t start);
 
-/* Releases (docs/edf-design.md, Enforcement). Each hart's earliest pending
- * release, in arch_timer_now_ns() ns (all ones when it has none), is read
- * lockless by its timer code; the timer marks the hart once it is due, and the
- * hart raises the releases in edf_release_run() on its way out of the kernel or
- * in its idle loop.
+/* Per-hart EDF events (docs/edf-design.md, Enforcement), in arch_timer_now_ns()
+ * ns, all ones when there is none: the earliest pending release, and the time
+ * the job running on the hart uses up its budget (its expiry). Both are read
+ * lockless by the hart's timer code, which trims its interrupt to the earlier
+ * one and, once one is due, marks the hart (edf_due). The hart then runs
+ * edf_run() on its way out of the kernel or in its idle loop: it raises the
+ * releases and depletes a job that used its budget. The mark is also the
+ * pending-expiry flag of a timer interrupt taken inside a kernel call, which
+ * returns early: the call's exit services it.
  */
 extern uint64_t edf_release_next[CONFIG_PROCESSORS_MAX];
-extern uint8_t edf_release_due[CONFIG_PROCESSORS_MAX];
+extern uint64_t edf_expiry[CONFIG_PROCESSORS_MAX];
+extern uint64_t edf_armed[CONFIG_PROCESSORS_MAX];
+extern uint8_t edf_due[CONFIG_PROCESSORS_MAX];
 
 static inline uint64_t edf_next_release(unsigned cpu)
 {
     return __atomic_load_n(&edf_release_next[cpu], __ATOMIC_ACQUIRE);
 }
 
-static inline bool edf_release_pending(unsigned cpu)
+static inline uint64_t edf_next_event(unsigned cpu)
 {
-    return __atomic_load_n(&edf_release_due[cpu], __ATOMIC_ACQUIRE) != 0;
+    uint64_t rel = edf_next_release(cpu);
+    uint64_t exp = __atomic_load_n(&edf_expiry[cpu], __ATOMIC_ACQUIRE);
+
+    return rel < exp ? rel : exp;
 }
 
-/* Called from the timer interrupt of hart cpu with the time it read. */
-static inline void edf_release_check(unsigned cpu, uint64_t now)
+static inline bool edf_pending(unsigned cpu)
 {
-    if (edf_next_release(cpu) <= now)
-        __atomic_store_n(&edf_release_due[cpu], 1, __ATOMIC_RELEASE);
+    return __atomic_load_n(&edf_due[cpu], __ATOMIC_ACQUIRE) != 0;
 }
 
-void edf_release_run(unsigned cpu);
+/* Called by hart cpu's timer code with the time it read. */
+static inline void edf_check(unsigned cpu, uint64_t now)
+{
+    if (edf_next_event(cpu) <= now)
+        __atomic_store_n(&edf_due[cpu], 1, __ATOMIC_RELEASE);
+}
+
+/* A job started running since the timer was last programmed, so its expiry is
+ * not armed yet (arch_timer_edf_rearm).
+ */
+static inline bool edf_rearm_due(unsigned cpu)
+{
+    uint64_t exp = __atomic_load_n(&edf_expiry[cpu], __ATOMIC_ACQUIRE);
+
+    return exp != UINT64_MAX &&
+           exp != __atomic_load_n(&edf_armed[cpu], __ATOMIC_RELAXED);
+}
+
+void edf_run(unsigned cpu);
+void arch_timer_edf_rearm(void); /* arch/riscv/cpu-misc.c */
 
 #else /* !CONFIG_SCHED_EDF */
 
-static inline bool edf_release_pending(unsigned cpu)
+static inline bool edf_pending(unsigned cpu)
 {
     (void) cpu;
     return false;
 }
 
-static inline void edf_release_run(unsigned cpu)
+static inline bool edf_rearm_due(unsigned cpu)
+{
+    (void) cpu;
+    return false;
+}
+
+static inline void edf_run(unsigned cpu)
 {
     (void) cpu;
 }
+
+static inline void arch_timer_edf_rearm(void) {}
 
 #endif /* CONFIG_SCHED_EDF */
 

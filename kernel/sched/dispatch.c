@@ -655,6 +655,9 @@ void rdecl sched_account_switch(thread_t *next)
     thread_t *act = pc->pc_account_thp;
     uint64_t stamp = __atomic_load_n(&pc->pc_account_stamp, __ATOMIC_RELAXED);
     uint64_t now, end, delta;
+#ifdef CONFIG_SCHED_EDF
+    thread_t *edf_act = NULL;
+#endif
     unsigned seq =
         atomic_load_explicit(&pc->pc_account_seq, memory_order_relaxed);
 
@@ -707,12 +710,8 @@ void rdecl sched_account_switch(thread_t *next)
             }
         }
 #ifdef CONFIG_SCHED_EDF
-        /* The EDF job's budget, at ns resolution (docs/edf-design.md,
-         * Enforcement). edf_charge finds the reservation under edf_slock, so a
-         * removal on another hart is never charged after it.
-         */
         if (act->policy == SCHED_EDF)
-            edf_charge(act, delta);
+            edf_act = act;
 #endif
     }
     if (act && act != next) {
@@ -725,6 +724,18 @@ void rdecl sched_account_switch(thread_t *next)
     __atomic_store_n(&pc->pc_account_thp, next, __ATOMIC_RELAXED);
 
     atomic_store_explicit(&pc->pc_account_seq, seq + 2, memory_order_release);
+
+#ifdef CONFIG_SCHED_EDF
+    /* The EDF job's budget, at ns resolution, and the expiry of the stretch
+     * that starts (docs/edf-design.md, Enforcement). They take edf_slock, so
+     * they run after the seqcount section, which takes no lock. edf_charge
+     * finds the reservation under that lock, so a removal on another hart is
+     * never charged after it.
+     */
+    if (edf_act)
+        edf_charge(edf_act, delta);
+    edf_stretch_begin(next, end);
+#endif
 }
 
 /* Bill the current stretch up to now without ending it (the tick, and a
@@ -752,6 +763,10 @@ void rdecl sched_account_restart(thread_t *next)
         __atomic_store_n(&pc->pc_account_stamp, now, __ATOMIC_RELAXED);
     __atomic_store_n(&pc->pc_account_thp, next, __ATOMIC_RELAXED);
     atomic_store_explicit(&pc->pc_account_seq, seq + 2, memory_order_release);
+#ifdef CONFIG_SCHED_EDF
+    edf_stretch_begin(next,
+                      now > pc->pc_account_stamp ? now : pc->pc_account_stamp);
+#endif
 }
 
 /* Return thp's running_time including, when thp is running on some hart, the

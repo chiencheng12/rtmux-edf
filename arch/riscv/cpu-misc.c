@@ -691,11 +691,11 @@ void cpu_idle(unsigned cpu)
              * counted kernel call with interrupts on, as the timer drain below
              * runs; the next pass picks the woken thread.
              */
-            if (edf_release_pending(cpu)) {
+            if (edf_pending(cpu)) {
                 in_kcall_inc();
                 in_kcall_phase(IN_KCALL_PHASE_TIMER);
                 interrupt_enable();
-                edf_release_run(cpu);
+                edf_run(cpu);
                 interrupt_disable();
                 in_kcall_dec();
                 continue;
@@ -1408,18 +1408,25 @@ static void arch_timer_program_next(struct qtime_entry *qtp, int idle)
     }
 
 #ifdef CONFIG_SCHED_EDF
-    /* Every hart trims to its own next EDF release (docs/edf-design.md,
-     * Enforcement) and marks one already due, for the kernel exit path to raise
-     * (edf_release_run). An overdue release keeps the delta, for the reason
-     * given above.
+    /* Every hart trims to the earlier of its next EDF release and the budget
+     * expiry of the job running on it (docs/edf-design.md, Enforcement), and
+     * marks one already due, for the kernel exit path to service (edf_run). An
+     * overdue event keeps the delta, for the reason given above. The expiry
+     * armed is recorded, so a job that starts later is armed at the kernel exit
+     * that runs it (arch_timer_edf_rearm).
      */
     {
+        unsigned cpu = get_cpunum();
         uint64_t now = arch_timer_now_ns(qtp);
-        uint64_t rel = edf_next_release(get_cpunum());
+        uint64_t ev;
 
-        edf_release_check(get_cpunum(), now);
-        if (rel > now && rel - now < delta_ns)
-            delta_ns = rel - now;
+        __atomic_store_n(&edf_armed[cpu],
+                         __atomic_load_n(&edf_expiry[cpu], __ATOMIC_ACQUIRE),
+                         __ATOMIC_RELAXED);
+        ev = edf_next_event(cpu);
+        edf_check(cpu, now);
+        if (ev > now && ev - now < delta_ns)
+            delta_ns = ev - now;
     }
 #endif
 
@@ -1431,6 +1438,21 @@ static void arch_timer_program_next(struct qtime_entry *qtp, int idle)
     SBI_NO_DISPATCH_LOCK();
     sbi_set_timer(r_time() + timer_delta_cycles(qtp, delta_ns));
 }
+
+#ifdef CONFIG_SCHED_EDF
+/* Re-arm this hart's timer for the budget expiry of a job that started running
+ * since it was last programmed (edf_rearm_due), from the kernel exit path, so
+ * the job is stopped at its expiry and not at the next tick.
+ */
+void arch_timer_edf_rearm(void)
+{
+    unsigned long sie = interrupt_save();
+
+    if (!kopt.disable_timer)
+        arch_timer_program_next(qtimeptr, 0);
+    interrupt_restore(sie);
+}
+#endif
 
 /* arch_timer_reload — re-arm the timer each tick. Called at the top of
  * clock_handler(). Must return 1 so clock_handler() proceeds (returning 0 would

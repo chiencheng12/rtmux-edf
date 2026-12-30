@@ -162,7 +162,8 @@ enum lock_class {
                             * lock held by admission, removal, the
                             * offline check, the release and the yield,
                             * and under any caller lock by the CPU-time
-                            * billing (edf_charge); it holds nothing else.
+                            * billing (edf_charge, edf_stretch_begin); it
+                            * holds nothing else.
                             */
     LOCK_CLASS_DEBUG,      /* debugger interlock */
 

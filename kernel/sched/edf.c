@@ -20,14 +20,23 @@
  * the other reservations on the hart (P), so admitting, modifying or removing
  * one recomputes the Q of all of them (docs/edf-design.md, Admission).
  *
- * Jobs: each hart raises its own releases (edf_release_run), ranks its runnable
- * jobs by deadline into the dispatch band, and wakes the threads that ended
- * their job with sched_yield() (edf_yield).
+ * Jobs: each hart raises its own releases (edf_run), ranks its runnable jobs by
+ * deadline into the dispatch band, and wakes the threads that ended their job
+ * with sched_yield() (edf_yield).
  *
  * Accounting: the CPU-time billing of dispatch.c charges each stretch an EDF
  * thread runs to its current job (edf_charge), on the thread's own hart. The
  * release and the yield bill the running thread first, so a job is charged
- * exactly the time it ran. Enforcement of the budget is not here yet.
+ * exactly the time it ran.
+ *
+ * Enforcement: when a job starts a stretch, its hart's expiry is the start plus
+ * the budget it has left (edf_stretch_begin). The timer trims to it and marks
+ * the hart when it is due; edf_run then depletes the job: it counts a throttle
+ * and takes the thread off the ready structure in STATE_WAITPAGE until the next
+ * release. That state is entered outside any kernel call and no signal, cancel
+ * or timeout ends it (force_ready leaves it), so the thread's registers are
+ * never written with a kernel call's error; only EDF readies it, under
+ * edf_slock's held flag. A kill or a stop takes effect at the release.
  */
 
 #include <core/globals.h>
@@ -87,6 +96,11 @@ struct edf_res {
      */
     uint32_t wait_seq;
     bool parked;
+
+    /* Depleted and held off the ready structure in STATE_WAITPAGE: the release,
+     * or a removal, readies it.
+     */
+    bool held;
 };
 
 /* One hart's reservations as admission sees them: a slot is used when its
@@ -117,7 +131,21 @@ static uint32_t edf_next_index;
 uint64_t edf_release_next[CONFIG_PROCESSORS_MAX] = {
     [0 ... CONFIG_PROCESSORS_MAX - 1] = UINT64_MAX,
 };
-uint8_t edf_release_due[CONFIG_PROCESSORS_MAX];
+uint64_t edf_expiry[CONFIG_PROCESSORS_MAX] = {
+    [0 ... CONFIG_PROCESSORS_MAX - 1] = UINT64_MAX,
+};
+/* The expiry the hart's timer was last programmed with (cpu-misc.c). */
+uint64_t edf_armed[CONFIG_PROCESSORS_MAX] = {
+    [0 ... CONFIG_PROCESSORS_MAX - 1] = UINT64_MAX,
+};
+uint8_t edf_due[CONFIG_PROCESSORS_MAX];
+
+/* Held threads whose reservation was removed, to be readied by their own hart
+ * (edf_run), since the removal may run on another hart while the depletion is
+ * still taking the thread off this one. Under edf_slock.
+ */
+static thread_t *edf_orphan[CONFIG_PROCESSORS_MAX][2 * CONFIG_SCHED_EDF_MAX];
+static unsigned edf_norphan[CONFIG_PROCESSORS_MAX];
 
 /* The hart a runmask allows when it allows exactly one, or -1 when it allows
  * none or several. The runmask is kept inverted: a set bit forbids the hart.
@@ -443,54 +471,122 @@ void edf_charge(thread_t *act, uint64_t delta)
     kspinlock_unlock_irqrestore(&edf_slock, flags);
 }
 
-/* A thread whose wait a release ends, collected under edf_slock. */
+/* Start next's stretch on this hart at start (docs/edf-design.md, Enforcement:
+ * budget expiry): the hart's expiry is start plus the budget next's job has
+ * left, or none when next runs no EDF job. Called by sched_account_switch() and
+ * sched_account_restart() on this hart with interrupts off, after the bill.
+ */
+void edf_stretch_begin(thread_t *next, uint64_t start)
+{
+    unsigned cpu = get_cpunum();
+    uint64_t exp = UINT64_MAX;
+
+    if (next && next->policy == SCHED_EDF) {
+        unsigned long flags = kspinlock_lock_irqsave(&edf_slock);
+        struct edf_res *r = edf_find_locked(next);
+
+        if (r && r->state == EDF_RUNNABLE)
+            exp = start + r->remaining;
+        kspinlock_unlock_irqrestore(&edf_slock, flags);
+    }
+    if (__atomic_load_n(&edf_expiry[cpu], __ATOMIC_RELAXED) != exp)
+        __atomic_store_n(&edf_expiry[cpu], exp, __ATOMIC_RELEASE);
+}
+
+/* A thread a release ends the wait of, collected under edf_slock: one parked in
+ * edf_yield()'s sleep (claimed by its wait count), or one held after its
+ * depletion (readied from STATE_WAITPAGE).
+ */
 struct edf_wake {
     thread_t *thp;
     uint32_t seq;
+    bool held;
 };
 
-/* Raise every release due on hart cpu, re-rank it and wake the threads waiting
- * for those releases. Runs on cpu itself with no spinlock held, from the kernel
- * exit path or the idle loop, once the timer marked the hart
- * (edf_release_check). Priorities are set before the wakes, so a woken job
- * enters the ready queue at its rank.
+/* Ready thp, held in STATE_WAITPAGE by a depletion. Only EDF readies a thread
+ * from that state, and only the one that cleared its held flag (or took it off
+ * the orphan list) under edf_slock.
  */
-void edf_release_run(unsigned cpu)
+static void edf_unhold(thread_t *thp)
+{
+    if (__atomic_load_n(&thp->state, __ATOMIC_ACQUIRE) == STATE_WAITPAGE)
+        ready(thp);
+}
+
+/* Service hart cpu's due EDF events (docs/edf-design.md, States and
+ * Enforcement), in the order of equal times: a release ends the previous job,
+ * so a job still runnable there missed its deadline; then the job running on
+ * the hart is depleted if it used its budget: its throttle is counted and it is
+ * taken off the ready structure until its next release. The hart is re-ranked,
+ * the current job's expiry restarted from now, and the threads the releases (or
+ * removals) end the wait of are woken.
+ *
+ * Runs on cpu itself with no spinlock held, from the kernel exit path or the
+ * idle loop, once the timer marked the hart (edf_check), an admission did, or a
+ * removal left a held thread. Priorities are set before the wakes, so a woken
+ * job enters the ready queue at its rank. A depleted current thread leaves the
+ * hart last, by unready(), which switches to the next thread.
+ */
+void edf_run(unsigned cpu)
 {
     struct edf_prio_change ch[CONFIG_SCHED_EDF_MAX];
     struct edf_wake wake[CONFIG_SCHED_EDF_MAX];
-    unsigned nch, nwake = 0;
+    thread_t *orphan[2 * CONFIG_SCHED_EDF_MAX];
+    unsigned nch, nwake = 0, norphan;
     unsigned long flags, sie;
+    thread_t *act, *deplete = NULL;
+    uint64_t now, exp = UINT64_MAX;
     struct edf_hart *h;
-    uint64_t now;
+    struct edf_res *r;
 
     if (cpu >= CONFIG_PROCESSORS_MAX)
         return;
-    /* Cleared first, so a release that falls due meanwhile marks it again. */
-    __atomic_store_n(&edf_release_due[cpu], 0, __ATOMIC_RELEASE);
+    /* Cleared first, so an event that falls due meanwhile marks it again. */
+    __atomic_store_n(&edf_due[cpu], 0, __ATOMIC_RELEASE);
     h = &edf_harts[cpu];
+    act = get_active_thread(cpu);
 
     /* Bill the running thread first, so the time before the release goes to the
-     * job that ran it, not to the one the release starts. Billing takes
-     * edf_slock itself, so it comes before the lock.
+     * job that ran it, not to the one the release starts, and a depletion sees
+     * the budget used up to now. Billing takes edf_slock itself, so it comes
+     * before the lock.
      */
     sie = interrupt_save();
     sched_account_current();
     flags = kspinlock_lock_irqsave(&edf_slock);
     now = arch_timer_now_ns(qtimeptr);
     for (unsigned i = 0; i < CONFIG_SCHED_EDF_MAX; i++) {
-        struct edf_res *r = &h->res[i];
+        r = &h->res[i];
 
         if (r->state == EDF_FREE || r->next_release > now)
             continue;
         edf_release_locked(r, now);
-        if (r->parked) {
-            r->parked = false;
+        if (r->parked || r->held) {
             wake[nwake].thp = r->thp;
             wake[nwake].seq = r->wait_seq;
+            wake[nwake].held = r->held;
             nwake++;
+            r->parked = false;
+            r->held = false;
         }
     }
+
+    r = (act && act->policy == SCHED_EDF) ? edf_find_locked(act) : NULL;
+    if (r && r->state == EDF_RUNNABLE && r->remaining == 0) {
+        r->state = EDF_DEPLETED;
+        r->throttles++;
+        r->held = true;
+        deplete = act;
+    } else if (r && r->state == EDF_RUNNABLE) {
+        exp = now + r->remaining;
+    }
+    __atomic_store_n(&edf_expiry[cpu], exp, __ATOMIC_RELEASE);
+
+    norphan = edf_norphan[cpu];
+    for (unsigned i = 0; i < norphan; i++)
+        orphan[i] = edf_orphan[cpu][i];
+    edf_norphan[cpu] = 0;
+
     nch = edf_rank_locked(h, ch);
     edf_publish_locked(cpu);
     kspinlock_unlock_irqrestore(&edf_slock, flags);
@@ -501,10 +597,18 @@ void edf_release_run(unsigned cpu)
     /* A failed claim means the thread already left the wait (a signal, a
      * cancel, its exit): it runs on without this wake.
      */
-    for (unsigned i = 0; i < nwake; i++)
-        if (thread_wake_claim_blocked(wake[i].thp, wake[i].seq, STATE_NANOSLEEP,
-                                      THREAD_WAIT_SLEEP))
+    for (unsigned i = 0; i < nwake; i++) {
+        if (wake[i].held)
+            edf_unhold(wake[i].thp);
+        else if (thread_wake_claim_blocked(wake[i].thp, wake[i].seq,
+                                           STATE_NANOSLEEP, THREAD_WAIT_SLEEP))
             ready(wake[i].thp);
+    }
+    for (unsigned i = 0; i < norphan; i++)
+        edf_unhold(orphan[i]);
+
+    if (deplete)
+        unready(deplete, STATE_WAITPAGE);
 }
 
 /* Validate a SCHED_EDF request, in the order of docs/edf-design.md
@@ -622,7 +726,7 @@ int edf_admit(thread_t *thp, const struct sched_param *param)
      * this one. Here the kernel call's exit raises it.
      */
     if (is_new) {
-        __atomic_store_n(&edf_release_due[hart], 1, __ATOMIC_RELEASE);
+        __atomic_store_n(&edf_due[hart], 1, __ATOMIC_RELEASE);
         if ((unsigned) hart != get_cpunum())
             SENDIPI((unsigned) hart, IPI_RESCHED);
     }
@@ -639,6 +743,7 @@ void edf_remove(thread_t *thp)
     struct edf_cand cand;
     unsigned long flags;
     struct edf_res *r;
+    int kick = -1;
 
     flags = kspinlock_lock_irqsave(&edf_slock);
     r = edf_find_locked(thp);
@@ -646,6 +751,17 @@ void edf_remove(thread_t *thp)
         unsigned hart = (unsigned) edf_single_hart(thp->runmask);
         struct edf_hart *h = &edf_harts[hart];
 
+        /* A held thread would stay off the ready structure with nothing left to
+         * ready it: its own hart readies it (edf_run), which also keeps the
+         * wake after the depletion that may still be taking it off there. A
+         * hart holds at most CONFIG_SCHED_EDF_MAX threads and drains the list
+         * at its next kernel exit, so twice that is never reached.
+         */
+        if (r->held) {
+            CRASHCHECK(edf_norphan[hart] >= 2 * CONFIG_SCHED_EDF_MAX);
+            edf_orphan[hart][edf_norphan[hart]++] = thp;
+            kick = (int) hart;
+        }
         h->util -= r->util;
         h->nres--;
         memset(r, 0, sizeof(*r));
@@ -662,6 +778,15 @@ void edf_remove(thread_t *thp)
         edf_publish_locked(hart); /* its pending release goes with it */
     }
     kspinlock_unlock_irqrestore(&edf_slock, flags);
+
+    /* A pending expiry of the removed job finds no job and depletes nothing,
+     * and the hart's next edf_run() restarts the expiry from its current job.
+     */
+    if (kick >= 0) {
+        __atomic_store_n(&edf_due[kick], 1, __ATOMIC_RELEASE);
+        if ((unsigned) kick != get_cpunum())
+            SENDIPI((unsigned) kick, IPI_RESCHED);
+    }
 }
 
 /* sched_yield() by an EDF thread ends its current job (docs/edf-design.md,

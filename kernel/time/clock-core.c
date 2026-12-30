@@ -168,10 +168,11 @@ const struct sigevent *clock_handler(void *dummy, int id)
         reschedl |= RESCHED_SCHEDULE;
     }
 
-    /* An EDF release found due by the re-arm at the top (arch_timer_reload) is
-     * raised on the way out of this trap: send the thread through kernel_exit.
+    /* An EDF release or budget expiry found due by the re-arm at the top
+     * (arch_timer_reload) is serviced on the way out of this trap: send the
+     * thread through kernel_exit.
      */
-    if (edf_release_pending(get_cpunum()))
+    if (edf_pending(get_cpunum()))
         reschedl |= RESCHED_SCHEDULE;
 
     my_cpu = get_cpunum();
@@ -290,6 +291,17 @@ const struct sigevent *clock_handler(void *dummy, int id)
                 if (ss && ss->org_priority == 0 && ss->curr_budget == 0)
                     reschedl |= RESCHED_SCHEDULE;
             }
+#ifdef CONFIG_SCHED_EDF
+            /* The EDF exhaustion check, a backstop for an expiry the trimmed
+             * interrupt missed: the bill above restarted the job's expiry from
+             * what it has left, so a used-up budget reads as due now.
+             */
+            if (act->policy == SCHED_EDF) {
+                edf_check(my_cpu, arch_timer_now_ns(qtp));
+                if (edf_pending(my_cpu))
+                    reschedl |= RESCHED_SCHEDULE;
+            }
+#endif
 
             if (!kopt.nopreempt && IS_SCHED_RR(act)) {
                 if (act->schedinfo.rr_ticks >= RR_MAXTICKS) {

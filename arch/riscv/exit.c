@@ -404,13 +404,23 @@ void __attribute__((noreturn)) kernel_exit(void)
                 continue;
         }
 
-        /* An EDF release fell due on this hart (the timer marked it, or an
-         * admission did): raise it here, in the same context as the drain
-         * above, and dispatch the job it woke if that one outranks thp.
+        /* An EDF event fell due on this hart (the timer marked it, an
+         * admission or a removal did): a release, or the budget expiry of thp's
+         * job, also one found while the hart was in a kernel call. Service it
+         * here, in the same context as the drain above, and dispatch the job a
+         * release woke if that one outranks thp, or the next thread if thp's
+         * job was depleted. A job that started since the timer was programmed
+         * gets its expiry armed before it runs; one already due is serviced on
+         * the next pass.
          */
-        if (edf_release_pending(cpu)) {
-            edf_release_run(cpu);
+        if (edf_pending(cpu)) {
+            edf_run(cpu);
             if (get_active_thread(cpu) != thp)
+                continue;
+        }
+        if (edf_rearm_due(cpu)) {
+            arch_timer_edf_rearm();
+            if (edf_pending(cpu))
                 continue;
         }
 
