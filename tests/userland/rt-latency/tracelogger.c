@@ -39,6 +39,7 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <sched.h>
 #include <semaphore.h>
 #include <signal.h>
 #include <stdint.h>
@@ -123,6 +124,24 @@ static int trace_add_class(unsigned class)
 {
     unsigned cmd[2] = {RTMUX_TRACE_ADDCLASS, class};
     return trace_event(cmd);
+}
+
+/* The "edf" capture: the thread-state class and the three EDF job events. */
+static int trace_add_edf(void)
+{
+    static const unsigned ev[] = {RTMUX_TRACE_SYS_EDF_RELEASE,
+                                  RTMUX_TRACE_SYS_EDF_DEPLETE,
+                                  RTMUX_TRACE_SYS_EDF_THROTTLE};
+
+    if (trace_add_class(RTMUX_TRACE_THREAD) == -1)
+        return -1;
+    for (unsigned i = 0; i < sizeof(ev) / sizeof(ev[0]); i++) {
+        unsigned cmd[3] = {RTMUX_TRACE_ADDEVENT, RTMUX_TRACE_SYSTEM, ev[i]};
+
+        if (trace_event(cmd) == -1)
+            return -1;
+    }
+    return 0;
 }
 
 /* Clear a prior tracer's kcall PID/TID filter for the manual soak capture. */
@@ -393,6 +412,7 @@ int main(int argc, char **argv)
     unsigned long min_events = 32;
     unsigned long max_waits = MAX_WAITS;
     int kcall_only = 0;
+    int edf_only = 0;
     int capture_error = 0;
     int stopped;
     struct drain *d;
@@ -425,6 +445,16 @@ int main(int argc, char **argv)
      */
     if (argc > 3 && !strcmp(argv[3], "kcall"))
         kcall_only = 1;
+    /* "edf" (EDF Task I, step 6) enables only the thread-state class and the
+     * EDF job events (release, deplete, throttle), and drains at SCHED_FIFO
+     * priority 10, below every EDF reservation and below the rate-monotonic
+     * priorities 60 and 59, so the drainer does not run inside the workload's
+     * schedule. It runs until SIGTERM, as trace_measure ends it after the
+     * workload, and prints nothing until tracing stops: printing goes to the
+     * console over IPC, whose own thread-state events would fill the store.
+     */
+    if (argc > 3 && !strcmp(argv[3], "edf"))
+        edf_only = 1;
     /* A long soak cannot print every traced call without swamping the ring and
      * the guest console. Keep long call samples and control-time records,
      * while still checking every drained buffer for loss. Threshold is in the
@@ -451,7 +481,7 @@ int main(int argc, char **argv)
         kcall_only = 1;
     }
     if (argc > 3 && strcmp(argv[3], "windowed") && strcmp(argv[3], "kcall") &&
-        strcmp(argv[3], "soak-kcall")) {
+        strcmp(argv[3], "soak-kcall") && strcmp(argv[3], "edf")) {
         puts("tracelogger: FAIL unknown capture mode");
         return 1;
     }
@@ -493,6 +523,16 @@ int main(int argc, char **argv)
     if (pin_to_cpu0() == -1) {
         printf("tracelogger: FAIL pin cpu0: %s\n", strerror(errno));
         return 1;
+    }
+    if (edf_only) {
+        struct sched_param sp;
+
+        memset(&sp, 0, sizeof(sp));
+        sp.sched_priority = 10;
+        if ((errno = pthread_setschedparam(pthread_self(), SCHED_FIFO, &sp))) {
+            printf("tracelogger: FAIL drainer priority: %s\n", strerror(errno));
+            return 1;
+        }
     }
 
     /* 1. Allocate the kernel trace ring; the kernel writes its physical address
@@ -543,6 +583,7 @@ int main(int argc, char **argv)
     if ((d->slow_kcalls && (trace_cmd(RTMUX_TRACE_DELALLCLASSES) == -1 ||
                             trace_clear_kcall_filter() == -1)) ||
         (kcall_only ? trace_add_class(RTMUX_TRACE_KCALLEXIT)
+         : edf_only ? trace_add_edf()
                     : trace_cmd(RTMUX_TRACE_ADDALLCLASSES)) == -1 ||
         (d->slow_kcalls && trace_add_class(RTMUX_TRACE_CONTROL) == -1) ||
         trace_cmd(RTMUX_TRACE_START) == -1) {
@@ -577,7 +618,7 @@ int main(int argc, char **argv)
      * capture; SIGTERM ends it as soon as the traced workload is done.
      */
     for (unsigned long w = 0;
-         !stop_requested && (d->slow_kcalls ||
+         !stop_requested && (d->slow_kcalls || edf_only ||
                              (w < max_waits &&
                               (min_events == 0 || d->total_events < min_events)));
          w++) {
@@ -591,7 +632,8 @@ int main(int argc, char **argv)
         }
         (void) nanosleep(&nap, NULL);
         drain_ring(d);
-        print_store(d, PRINT_BUDGET, 1);
+        if (!edf_only)
+            print_store(d, PRINT_BUDGET, 1);
     }
 
     /* Take what the current buffer holds, stop, then print the rest without
