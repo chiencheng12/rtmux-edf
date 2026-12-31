@@ -796,6 +796,16 @@ if test "$rtmux_run" = "edf-admit"; then
     exec /bin/sh -i
 fi
 
+# EDF budget enforcement cases (Task G, step 9), on the same kind of kernel.
+if test "$rtmux_run" = "edf-enforce"; then
+    echo "RTMux edf-enforce: BEGIN"
+    /bin/edf-enforce
+    report_rc edf-enforce $?
+    shutdown -h
+    sleep 1
+    exec /bin/sh -i
+fi
+
 # Channel-routed IRQ unified-wait fixture (needs the virtio-mmio resource server
 # for the goldfish-rtc delegation, so it runs after the bus is up).
 if test "$rtmux_run" = "irq-notify"; then

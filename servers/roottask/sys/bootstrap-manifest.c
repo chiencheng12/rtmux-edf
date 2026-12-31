@@ -196,6 +196,12 @@ static const bootstrap_cap_grant_t bootstrap_cap_manifest[] = {
         .priv_caps = RTMUX_PRIV_CAP_SCHED,
         .flags = BOOTSTRAP_GRANT_STEADY_STATE,
     },
+    {
+        .server = "edf-enforce",
+        .exec_path = "/bin/edf-enforce",
+        .priv_caps = RTMUX_PRIV_CAP_SCHED,
+        .flags = BOOTSTRAP_GRANT_STEADY_STATE,
+    },
 };
 
 static int manifest_fail(const char **diag, const char *why, int error)

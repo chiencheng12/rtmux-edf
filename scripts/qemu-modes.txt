@@ -15,6 +15,7 @@ crash-inject-shutdown    # waived: as crash-inject, for a guest that crashes and
 crash-storm
 debug-inject
 edf-admit    # waived: run by check-edf, which Task H adds with edf-admit.expect
+edf-enforce    # waived: run by check-edf, which Task H adds (Task G step 10 runs it per shift)
 edf-calib
 edf-calib-harts
 edf-calib-instr

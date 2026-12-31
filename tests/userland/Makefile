@@ -168,6 +168,7 @@ INSTALL_BIN = syscall_testing \
               rt-latency/sporadic-budget \
               rt-latency/edf-spin \
               rt-latency/edf-admit \
+              rt-latency/edf-enforce \
               rt-latency/logger-restart \
               rt-latency/preempt-latency \
               rt-latency/mutex-wake \

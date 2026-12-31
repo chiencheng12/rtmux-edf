@@ -39,6 +39,7 @@ that file (via cpiofs, fail-closed) at boot for the provenance check. See
 | gpio-latency | /bin/gpio-latency | GPIO IRQ endpoint | IRQ | boot cpio image, GPIO fixture | QEMU regression mode | generated | withholds SYSTEM, VM, PTE, IPC, CRED, DEBUG, PROCESS, PA, NOTIFICATION, THREAD, TIME, TRACE, SCHED |
 | preempt-latency | /bin/preempt-latency | preemption IRQ fixture endpoint | IRQ | boot cpio image, preemption fixture | QEMU regression mode | generated | withholds SYSTEM, VM, PTE, IPC, CRED, DEBUG, PROCESS, PA, NOTIFICATION, THREAD, TIME, TRACE, SCHED |
 | edf-admit | /bin/edf-admit | EDF admission fixture | SCHED | boot cpio image, EDF admission fixture | QEMU regression mode | generated | withholds SYSTEM, VM, PTE, IPC, CRED, DEBUG, PROCESS, PA, NOTIFICATION, THREAD, TIME, TRACE, IRQ |
+| edf-enforce | /bin/edf-enforce | EDF enforcement fixture | SCHED | boot cpio image, EDF enforcement fixture | QEMU regression mode | generated | withholds SYSTEM, VM, PTE, IPC, CRED, DEBUG, PROCESS, PA, NOTIFICATION, THREAD, TIME, TRACE, IRQ |
 
 Run `make check-boot-manifest` after changing this table, the bootstrap grant
 loader path, or any privileged boot service.

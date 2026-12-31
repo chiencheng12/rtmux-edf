@@ -24,6 +24,7 @@ PROGS = $(BUILD_BASE)/rt-latency $(BUILD_BASE)/timer-jitter \
         $(BUILD_BASE)/sporadic-budget \
         $(BUILD_BASE)/edf-spin \
         $(BUILD_BASE)/edf-admit \
+        $(BUILD_BASE)/edf-enforce \
         $(BUILD_BASE)/logger-restart \
         $(BUILD_BASE)/preempt-latency \
         $(BUILD_BASE)/mutex-wake \
@@ -42,7 +43,7 @@ SRCS = latency.c timer-jitter.c pi-inversion-xfail.c lkl-gate.c lkl-measure.c \
        rcu-lookup-measure.c revoke-stress.c ipc-roundtrip.c \
        ipc-priority-donation.c mem-pressure.c irq-notify.c tickless-idle.c \
        monotonic-time.c rr-fairness.c sporadic-budget.c edf-spin.c \
-       edf-admit.c \
+       edf-admit.c edf-enforce.c \
        logger-restart.c \
        preempt-latency.c mutex-wake.c mutex-uncontended.c ipc-contention.c \
        ist-drain-load.c teardown-span.c pte-span.c \
@@ -205,6 +206,11 @@ $(BUILD_BASE)/edf-spin: $(OBJDIR)/edf-spin.o $(CRT0_O) $(LIBC_SO)
 	$(Q)$(LD) -nostdlib -o $@ $(CRT0_O) $< $(LIBC_SO)
 
 $(BUILD_BASE)/edf-admit: $(OBJDIR)/edf-admit.o $(CRT0_O) $(LIBC_SO)
+	@mkdir -p $(@D)
+	$(msg) LD $@
+	$(Q)$(LD) -nostdlib -o $@ $(CRT0_O) $< $(LIBC_SO)
+
+$(BUILD_BASE)/edf-enforce: $(OBJDIR)/edf-enforce.o $(CRT0_O) $(LIBC_SO)
 	@mkdir -p $(@D)
 	$(msg) LD $@
 	$(Q)$(LD) -nostdlib -o $@ $(CRT0_O) $< $(LIBC_SO)
