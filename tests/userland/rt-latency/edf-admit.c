@@ -26,6 +26,7 @@
 
 #include <errno.h>
 #include <pthread.h>
+#include <semaphore.h>
 #include <sched.h>
 #include <stdatomic.h>
 #include <stdint.h>
@@ -260,6 +261,122 @@ static const char *case_nine(void)
     return res;
 }
 
+/* Set admission (__sched_edf_admit). Members are worker threads pinned to
+ * hart 0 that block on a semaphore until the set is admitted, so the call
+ * finds them parked and outside the class.
+ */
+#define SET_MAX 4
+#define EQ_JOBS 2
+
+struct set_member {
+    pthread_t tid;
+    sem_t go;
+    int index;      /* 1-based task index in the set */
+    long spin;      /* ns per job, 0: hold only */
+    atomic_int ready;
+};
+
+static atomic_int set_stop;
+static atomic_uint set_seq;
+static char set_log[SET_MAX * EQ_JOBS][8]; /* "t1.1" per job start */
+
+static void *set_worker(void *arg)
+{
+    struct set_member *m = arg;
+
+    if (set_runmask(1U) == -1)
+        return NULL;
+    atomic_store(&m->ready, 1);
+    while (sem_wait(&m->go) != 0)
+        ;
+    if (m->spin == 0)
+        return NULL;
+    /* The first yield waits for the set's first release (offset > 0): all
+     * members are then released together and ranked by deadline and index.
+     */
+    sched_yield();
+    for (int j = 1; j <= EQ_JOBS && !atomic_load(&set_stop); j++) {
+        unsigned k = atomic_fetch_add(&set_seq, 1);
+
+        if (k < SET_MAX * EQ_JOBS)
+            snprintf(set_log[k], sizeof set_log[k], "t%d.%d", m->index, j);
+        spin_ns((uint64_t) m->spin);
+        sched_yield();
+    }
+    return NULL;
+}
+
+/* Start n members, admit them as one set of (c[i], t[i]) with offset off on
+ * hart 0, release them, and join them. Returns the call's errno (0 on
+ * success).
+ */
+static int run_set(int n, const long c[], const long t[], long spin, long off)
+{
+    struct set_member m[SET_MAX];
+    struct sched_edf_entry e[SET_MAX];
+    int err;
+
+    memset(m, 0, sizeof m);
+    memset(e, 0, sizeof e);
+    atomic_store(&set_stop, 0);
+    atomic_store(&set_seq, 0);
+    memset(set_log, 0, sizeof set_log);
+    for (int i = 0; i < n; i++) {
+        m[i].index = i + 1;
+        m[i].spin = spin;
+        sem_init(&m[i].go, 0, 0);
+        if (pthread_create(&m[i].tid, NULL, set_worker, &m[i]) != 0)
+            return -1;
+        while (!atomic_load(&m[i].ready))
+            sched_yield();
+        e[i].tid = m[i].tid;
+        e[i].hart = 0;
+        e[i].budget.tv_sec = c[i] / 1000000000L;
+        e[i].budget.tv_nsec = c[i] % 1000000000L;
+        e[i].period.tv_sec = t[i] / 1000000000L;
+        e[i].period.tv_nsec = t[i] % 1000000000L;
+        e[i].offset.tv_sec = off / 1000000000L;
+        e[i].offset.tv_nsec = off % 1000000000L;
+    }
+    err = __sched_edf_admit(e, n) == -1 ? errno : 0;
+    if (err)
+        atomic_store(&set_stop, 1);
+    for (int i = 0; i < n; i++)
+        sem_post(&m[i].go);
+    for (int i = 0; i < n; i++)
+        pthread_join(m[i].tid, NULL);
+    return err;
+}
+
+/* W4: (30, 50), (40, 70) ms, utilization 41/35: the set is refused. */
+static const char *case_w4(void)
+{
+    static const long c[] = {30 * MS, 40 * MS}, t[] = {50 * MS, 70 * MS};
+
+    return err_name(run_set(2, c, t, 0, 0));
+}
+
+/* equal: (2, 10), (2, 10) ms released together. Equal deadlines: the lower
+ * task index runs first. Prints the job order, as the model's run events.
+ */
+static void equal_case(char *out, size_t len)
+{
+    static const long c[] = {2 * MS, 2 * MS}, t[] = {10 * MS, 10 * MS};
+    int err = run_set(2, c, t, 2 * MS, 5 * MS);
+    unsigned n = atomic_load(&set_seq);
+
+    if (err) {
+        snprintf(out, len, "%s", err_name(err));
+        return;
+    }
+    out[0] = '\0';
+    for (unsigned k = 0; k < n && k < SET_MAX * EQ_JOBS; k++) {
+        size_t used = strlen(out);
+
+        snprintf(out + used, len - used, "%s%s", k ? " " : "", set_log[k]);
+    }
+}
+
 /* --release */
 struct rel_task {
     const char *name;
@@ -387,5 +504,12 @@ int main(int argc, char **argv)
     printf("edf-admit: set-get %s\n", in_thread(case_set_get, NULL));
     printf("edf-admit: reject-keeps %s\n", in_thread(case_reject_keeps, NULL));
     printf("edf-admit: nine %s\n", case_nine());
+    printf("edf-admit: w4 %s\n", case_w4());
+    {
+        char order[64];
+
+        equal_case(order, sizeof order);
+        printf("edf-admit: equal %s\n", order);
+    }
     return 0;
 }
