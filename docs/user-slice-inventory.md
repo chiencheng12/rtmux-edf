@@ -44,6 +44,7 @@ condition "no unconverted site" is **not yet met**.
 | sched | `policy.c` `ksys_sched_get` param | out | `sizeof(struct sched_param)` |
 | sched | `policy.c` `ksys_sched_set` param (sporadic, and `sched_priority` only otherwise) | in | `sizeof(struct sched_param)`, `sizeof(int)` |
 | sched | `policy.c` `ksys_sched_info` info | out | `sizeof(struct _sched_info)` |
+| sched | `policy.c` `ksys_sched_edf_admit` set | in | `count * sizeof(struct sched_edf_entry)`, count at most `SCHED_EDF_SET_MAX` (checked before the copy) |
 | sched | `thread.c` `ksys_thread_create` attr | in | `sizeof(struct _thread_attr)`; copied in the caller's context into the new thread's `args.wa.kattr`, which `thread_specret` validates and reads (never the user pointer, which may name another address space) |
 | sched | `thread.c` `ksys_thread_join` status | out | `sizeof(void *)`; initialized under `vec_slock` after the last refusal, copied out after the target is reaped |
 | sched | `thread.c` `kcall_op_thread_ctl` `RUNMASK_GET_AND_SET_INHERIT` | in, out | header + `2 * num` words, `sizeof` the kernel copy; copied out before `set_runmask` |

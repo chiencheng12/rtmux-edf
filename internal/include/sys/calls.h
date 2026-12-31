@@ -114,7 +114,7 @@ enum {
     __KSYS_SCHED_SET,    /* 89       0x59 */
     __KSYS_SCHED_YIELD,  /* 90       0x5a */
     __KSYS_SCHED_INFO,   /* 91       0x5b */
-    __KSYS_SCHED_SPARE0, /* 92       0x5c */
+    __KSYS_SCHED_EDF_ADMIT, /* 92    0x5c */
 
     __KSYS_NET_SPARE0, /* 93       0x5d */
     __KSYS_NET_SPARE1, /* 94       0x5e */

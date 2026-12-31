@@ -763,6 +763,130 @@ int edf_admit(thread_t *thp, const struct sched_param *param)
     return EOK;
 }
 
+/* Candidate sets of the harts a set admission touches (edf_admit_set). Used
+ * only under edf_slock, so one copy serves every caller.
+ */
+static struct edf_cand edf_set_cand[SCHED_EDF_SET_MAX];
+
+/* Admit a set (the sched_edf_admit kcall, docs/edf-design.md ABI form 2): every
+ * entry or none. Each thread must hold no reservation yet and be pinned to the
+ * hart its entry names; SCHED_EDF_ANY is refused until Task K places it. On
+ * success every entry is registered with the first release at one base, now,
+ * plus its offset, and task indices in entry order (the model's tie rule); the
+ * caller then moves each thread into the class with sched_thread(), which finds
+ * the reservation and keeps its release.
+ *
+ * Returns EOK, EINVAL (a bad entry), ENOSPC (a hart's table is full) or EBUSY
+ * (admission fails on a hart).
+ */
+int edf_admit_set(thread_t *const thp[],
+                  const struct sched_param param[],
+                  const uint64_t offset[],
+                  const int hart[],
+                  unsigned n)
+{
+    const struct edf_costs *k = edf_costs_now();
+    uint32_t milli = edf_rate_now();
+    unsigned slot[SCHED_EDF_SET_MAX], cand_of[SCHED_EDF_SET_MAX];
+    int cand_hart[SCHED_EDF_SET_MAX];
+    unsigned ncand = 0;
+    unsigned long flags;
+    uint64_t base;
+
+    if (n == 0 || n > SCHED_EDF_SET_MAX || !k || milli == 0)
+        return EINVAL;
+    for (unsigned i = 0; i < n; i++) {
+        int err = edf_param_ok(thp[i], &param[i]);
+
+        if (err != EOK)
+            return err;
+        /* The entry's hart is the one the thread is pinned to. */
+        if (hart[i] == SCHED_EDF_ANY ||
+            hart[i] != edf_single_hart(thp[i]->runmask))
+            return EINVAL;
+        if (offset[i] > EDF_TIME_MAX)
+            return EINVAL;
+        for (unsigned j = 0; j < i; j++)
+            if (thp[j] == thp[i])
+                return EINVAL;
+    }
+
+    flags = kspinlock_lock_irqsave(&edf_slock);
+    base = arch_timer_now_ns(qtimeptr);
+
+    /* One candidate per hart touched: the hart's table plus its new entries,
+     * each in a free slot.
+     */
+    for (unsigned i = 0; i < n; i++) {
+        struct edf_cand *c;
+        struct edf_hart *h = &edf_harts[hart[i]];
+        unsigned ci = 0, s = 0;
+
+        if (edf_find_locked(thp[i]) || base > UINT64_MAX - EDF_TIME_MAX * 2) {
+            kspinlock_unlock_irqrestore(&edf_slock, flags);
+            return EINVAL;
+        }
+        while (ci < ncand && cand_hart[ci] != hart[i])
+            ci++;
+        if (ci == ncand) {
+            edf_cand_from(&edf_set_cand[ci], h);
+            cand_hart[ci] = hart[i];
+            ncand++;
+        }
+        c = &edf_set_cand[ci];
+        while (s < CONFIG_SCHED_EDF_MAX && c->period[s] != 0)
+            s++;
+        if (s == CONFIG_SCHED_EDF_MAX) {
+            kspinlock_unlock_irqrestore(&edf_slock, flags);
+            return ENOSPC;
+        }
+        c->budget[s] = timespec2nsec(&param[i].ss_init_budget);
+        c->period[s] = timespec2nsec(&param[i].ss_repl_period);
+        slot[i] = s;
+        cand_of[i] = ci;
+    }
+    for (unsigned ci = 0; ci < ncand; ci++)
+        if (!edf_fit(&edf_set_cand[ci], k, milli)) {
+            kspinlock_unlock_irqrestore(&edf_slock, flags);
+            return EBUSY;
+        }
+
+    for (unsigned i = 0; i < n; i++) {
+        struct edf_hart *h = &edf_harts[hart[i]];
+        struct edf_res *r = &h->res[slot[i]];
+
+        memset(r, 0, sizeof(*r));
+        r->thp = thp[i];
+        r->index = edf_next_index++;
+        r->state = EDF_REGISTERED;
+        r->budget = edf_set_cand[cand_of[i]].budget[slot[i]];
+        r->period = edf_set_cand[cand_of[i]].period[slot[i]];
+        r->next_release = base + offset[i];
+        h->nres++;
+    }
+    for (unsigned ci = 0; ci < ncand; ci++) {
+        edf_commit(&edf_harts[cand_hart[ci]], &edf_set_cand[ci]);
+        edf_publish_locked((unsigned) cand_hart[ci]);
+    }
+    kspinlock_unlock_irqrestore(&edf_slock, flags);
+    return EOK;
+}
+
+/* Mark the harts of a set admitted by edf_admit_set() due, so each raises the
+ * releases already reached (offset 0) at its next kernel exit; a later release
+ * is in edf_release_next and the timer finds it.
+ */
+void edf_kick_set(const int hart[], unsigned n)
+{
+    for (unsigned i = 0; i < n; i++) {
+        unsigned h = (unsigned) hart[i];
+
+        __atomic_store_n(&edf_due[h], 1, __ATOMIC_RELEASE);
+        if (h != get_cpunum())
+            SENDIPI(h, IPI_RESCHED);
+    }
+}
+
 /* Drop thp's reservation, if it has one. Its utilization returns to the hart
  * and the Q of the others is recomputed without it.
  */

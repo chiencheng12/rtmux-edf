@@ -46,6 +46,17 @@ other cannot do:
    utilization. The call is added to the kcall enum, dispatch table, libc
    stub and argument layout together.
 
+   As built: slot 92 (`__KSYS_SCHED_EDF_ADMIT`, the former
+   `__KSYS_SCHED_SPARE0`), libc `__sched_edf_admit(set, count)` with
+   `struct sched_edf_entry` {tid, hart, budget, period, offset} from
+   `include/sched.h`, at most `SCHED_EDF_SET_MAX` = 8 entries. It requires
+   `RTMUX_PRIV_CAP_SCHED` (`EPERM`). Each thread belongs to the caller's
+   process, holds no reservation yet and is already pinned to the hart its
+   entry names (`EINVAL` otherwise); `SCHED_EDF_ANY` is `EINVAL` until Task K
+   adds Placement. Errors as for policy 8 (`ENOSPC`, `EBUSY`), checked for
+   the whole set before any thread changes. Task indices follow the entry
+   order. A kernel built without `CONFIG_SCHED_EDF` returns `ENOSYS`.
+
 Parameters reuse the existing `struct sched_param` union
 (`include/sys/_pthreadtypes.h:27-39`); no existing structure changes:
 

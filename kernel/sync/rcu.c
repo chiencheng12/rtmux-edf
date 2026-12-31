@@ -179,7 +179,8 @@ static void rcu_sched_busy_add(struct rcu_sched_busy *detail, int syscall)
     } else if (syscall >= __KSYS_SYNC_CREATE &&
                syscall <= __KSYS_SYNC_MUTEX_REVIVE) {
         detail->sync++;
-    } else if (syscall >= __KSYS_SCHED_GET && syscall <= __KSYS_SCHED_INFO) {
+    } else if (syscall >= __KSYS_SCHED_GET &&
+               syscall <= __KSYS_SCHED_EDF_ADMIT) {
         detail->sched++;
     } else if ((syscall >= __KSYS_CLOCK_TIME && syscall <= __KSYS_CLOCK_ID) ||
                (syscall >= __KSYS_TIMER_CREATE &&

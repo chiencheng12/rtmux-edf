@@ -51,6 +51,7 @@ static uint8_t rt_heap_call_ctx(int call)
     case __KSYS_SCHED_SET:
     case __KSYS_SCHED_YIELD:
     case __KSYS_SCHED_INFO:
+    case __KSYS_SCHED_EDF_ADMIT:
         return RT_HEAP_CTX_SCHED;
     case IN_KCALL_PHASE_TIMER:
     case __KSYS_CLOCK_TIME:

@@ -384,6 +384,118 @@ out:
     return status;
 }
 
+/* Admit a set of EDF reservations (docs/edf-design.md, ABI form 2).
+ *
+ * kap->set names count entries {tid, hart, C, T, offset} of the caller's own
+ * threads. The set is admitted as a whole or not at all (edf_admit_set), with
+ * one release base; then each thread enters the class through sched_thread(),
+ * as a policy-8 set would, which keeps the release the set gave it. If a thread
+ * cannot enter (it is exiting), the threads already moved go back to SCHED_FIFO
+ * at their old priority and the rest lose their reservation, so the call still
+ * changes nothing. Without CONFIG_SCHED_EDF the slot is ENOSYS.
+ */
+int kdecl ksys_sched_edf_admit(thread_t *act,
+                               struct kcall_args_sched_edf_admit *kap)
+{
+#ifndef CONFIG_SCHED_EDF
+    (void) act;
+    (void) kap;
+    return ENOSYS;
+#else
+    struct sched_edf_entry set[SCHED_EDF_SET_MAX];
+    struct sched_param param[SCHED_EDF_SET_MAX];
+    thread_t *thp[SCHED_EDF_SET_MAX];
+    uint64_t offset[SCHED_EDF_SET_MAX];
+    unsigned old_prio[SCHED_EDF_SET_MAX];
+    int hart[SCHED_EDF_SET_MAX];
+    process_t *prp = act->process;
+    unsigned n, npinned = 0, moved = 0;
+    int status;
+
+    if (!(prp->priv_caps & RTMUX_PRIV_CAP_SCHED))
+        return EPERM;
+    if (!kap->set || kap->count <= 0 || kap->count > SCHED_EDF_SET_MAX)
+        return EINVAL;
+    n = (unsigned) kap->count;
+    if (user_slice_get(act, set, kap->set, n * sizeof(set[0])))
+        return EFAULT;
+    if (process_pin(prp) != EOK)
+        return ESRCH;
+
+    for (unsigned i = 0; i < n; i++) {
+        thread_t *t = NULL;
+
+        if (set[i].tid > 0) {
+            rcu_read_lock(&tthread_rcu);
+            t = vector_lookup(&prp->threads, (unsigned) (set[i].tid - 1));
+            if (t && t->tid != (uint32_t) (set[i].tid - 1))
+                t = NULL;
+            if (t && tthread_pin(t) != EOK)
+                t = NULL;
+            rcu_read_unlock(&tthread_rcu);
+        }
+        if (!t) {
+            status = ESRCH;
+            goto out;
+        }
+        thp[npinned++] = t;
+        memset(&param[i], 0, sizeof(param[i]));
+        param[i].ss_init_budget = set[i].budget;
+        param[i].ss_repl_period = set[i].period;
+        if (set[i].offset.tv_sec < 0 || set[i].offset.tv_nsec < 0 ||
+            set[i].offset.tv_nsec >= 1000000000L) {
+            status = EINVAL;
+            goto out;
+        }
+        offset[i] = timespec2nsec(&set[i].offset);
+        hart[i] = set[i].hart;
+        old_prio[i] = thread_base_prio(t);
+    }
+
+    status = edf_admit_set(thp, param, offset, hart, n);
+    if (status != EOK)
+        goto out;
+
+    for (; moved < n; moved++) {
+        bool self = thp[moved] == act;
+
+        if (self)
+            ITF_SET(act, RTMUX_ITF_DEFER_DISPLACE);
+        status = sched_thread(thp[moved], SCHED_EDF, &param[moved]);
+        if (status == EOK) {
+            thread_pend_loan_resettle(thp[moved]);
+            thread_prio_update(thp[moved]);
+        }
+        if (self)
+            ITF_CLR(act, RTMUX_ITF_DEFER_DISPLACE);
+        if (status != EOK)
+            break;
+    }
+    if (status != EOK) {
+        for (unsigned i = 0; i < n; i++) {
+            if (i < moved) {
+                struct sched_param fifo;
+
+                memset(&fifo, 0, sizeof(fifo));
+                fifo.sched_priority = (int) old_prio[i];
+                (void) sched_thread(thp[i], SCHED_FIFO, &fifo);
+                thread_prio_update(thp[i]);
+            } else {
+                edf_remove(thp[i]);
+            }
+        }
+        goto out;
+    }
+    edf_kick_set(hart, n);
+
+out:
+    for (unsigned i = 0; i < npinned; i++)
+        tthread_unpin(thp[i]);
+    process_unpin(prp);
+    return status;
+#endif
+}
+
 /* Report the priority range and interval for a scheduling policy (sched_info
  * kcall).
  *

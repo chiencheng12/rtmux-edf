@@ -80,7 +80,7 @@
         _KT(pref##_sync_ctl), _KT(pref##_sync_mutex_revive),                   \
                                                                                \
         _KT(pref##_sched_get), _KT(pref##_sched_set), _KT(pref##_sched_yield), \
-        _KT(pref##_sched_info), _KT(pref##_bad),                               \
+        _KT(pref##_sched_info), _KT(pref##_sched_edf_admit),                   \
                                                                                \
         _KT(pref##_bad), _KT(pref##_bad), _KT(pref##_bad), _KT(pref##_bad),    \
         _KT(pref##_bad),                                                       \

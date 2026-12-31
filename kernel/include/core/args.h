@@ -209,6 +209,11 @@ typedef union kcall_args {
         KARGSLOT(struct _sched_info *info);
     } sched_info;
 
+    struct kcall_args_sched_edf_admit {
+        KARGSLOT(const struct sched_edf_entry *set);
+        KARGSLOT(int32_t count);
+    } sched_edf_admit;
+
     struct kcall_args_interrupt_attach_thread {
         KARGSLOT(uint32_t intr);
         KARGSLOT(uint32_t flags);

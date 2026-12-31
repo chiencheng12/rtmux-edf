@@ -196,6 +196,7 @@ KCALL_NAMES = {
     89: "sched_set",
     90: "sched_yield",
     91: "sched_info",
+    92: "sched_edf_admit",
 }
 
 MEASURE_MODES = {

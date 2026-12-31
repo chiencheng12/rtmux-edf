@@ -1163,6 +1163,12 @@ WEAK int __sched_info(int pid, int algorithm, void *info)
     return __sc_err(__sc3(__KSYS_SCHED_INFO, L(pid), L(algorithm), L(info)));
 }
 
+/* 92: __sched_edf_admit (kernels built with CONFIG_SCHED_EDF; ENOSYS else) */
+WEAK int __sched_edf_admit(const void *set, int count)
+{
+    return __sc_err(__sc2(__KSYS_SCHED_EDF_ADMIT, L(set), L(count)));
+}
+
 /* Misc */
 
 /* MtCtl (syscall 100) removed */

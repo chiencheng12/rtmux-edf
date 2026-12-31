@@ -1011,6 +1011,8 @@ extern int __sched_info(pid_t __pid,
                         int __algorithm,
                         struct _sched_info *__info);
 extern int __sched_yield(void);
+struct sched_edf_entry; /* <sched.h> */
+extern int __sched_edf_admit(const struct sched_edf_entry *__set, int __count);
 
 extern int __timer_create(clockid_t __id, const struct sigevent *__notify);
 extern int __timer_destroy(timer_t __id);

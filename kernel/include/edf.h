@@ -38,6 +38,12 @@
 int edf_param_ok(thread_t *thp, const struct sched_param *param);
 int edf_admit(thread_t *thp, const struct sched_param *param);
 void edf_remove(thread_t *thp);
+int edf_admit_set(thread_t *const thp[],
+                  const struct sched_param param[],
+                  const uint64_t offset[],
+                  const int hart[],
+                  unsigned n);
+void edf_kick_set(const int hart[], unsigned n);
 void edf_get_param(thread_t *thp, struct sched_param *param);
 bool edf_yield(thread_t *act);
 

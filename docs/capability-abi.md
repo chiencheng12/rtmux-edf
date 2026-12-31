@@ -278,7 +278,7 @@ or cross-object variants must use a held capability or fail closed.
 | `__KSYS_SCHED_SET` | process-local or scheduler capability | Caller-process changes are local; thread and process priorities at or above `priv_prio` require `RTMUX_PRIV_CAP_SCHED`. |
 | `__KSYS_SCHED_YIELD` | self only | Yields the calling thread only. |
 | `__KSYS_SCHED_INFO` | process-local metadata | Reports caller-process scheduler metadata without granting authority. |
-| `__KSYS_SCHED_SPARE0` | closed slot | Reserved; returns `ENOSYS` and grants no authority. |
+| `__KSYS_SCHED_EDF_ADMIT` | scheduler capability | Admits a set of EDF reservations for threads of the caller process; requires `RTMUX_PRIV_CAP_SCHED` (`EPERM`). Returns `ENOSYS` on a kernel built without `CONFIG_SCHED_EDF`. |
 | `__KSYS_NET_SPARE0` | closed slot | Reserved; returns `ENOSYS` and grants no authority. |
 | `__KSYS_NET_SPARE1` | closed slot | Reserved; returns `ENOSYS` and grants no authority. |
 | `__KSYS_NET_SPARE2` | closed slot | Reserved; returns `ENOSYS` and grants no authority. |

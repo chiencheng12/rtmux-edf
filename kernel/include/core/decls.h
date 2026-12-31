@@ -118,6 +118,8 @@ int kdecl ksys_sched_get(thread_t *act, struct kcall_args_sched_get *kap);
 int kdecl ksys_sched_set(thread_t *act, struct kcall_args_sched_set *kap);
 int kdecl ksys_sched_yield(thread_t *act, struct kcall_args_null *kap);
 int kdecl ksys_sched_info(thread_t *act, struct kcall_args_sched_info *kap);
+int kdecl ksys_sched_edf_admit(thread_t *act,
+                               struct kcall_args_sched_edf_admit *kap);
 
 int kdecl ksys_clock_time(thread_t *act, struct kcall_args_clock_time *kap);
 int kdecl ksys_clock_period(thread_t *act, struct kcall_args_clock_period *kap);

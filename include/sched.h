@@ -38,6 +38,23 @@ __BEGIN_DECLS
 #define SCHED_EDF_HART(p) ((p)->ss_low_priority)
 #define SCHED_EDF_THROTTLES(p) ((p)->ss_max_repl)
 
+/* One entry of a set for __sched_edf_admit() (docs/edf-design.md, ABI, form 2).
+ * The call admits every entry or none and gives the whole set one release base:
+ * entry i is first released at base + offset. A thread is named by its tid in
+ * the calling process and must already be pinned to hart.
+ */
+#define SCHED_EDF_ANY \
+    (-1) /* placed by the kernel (Task K); EINVAL until then */
+#define SCHED_EDF_SET_MAX 8
+
+struct sched_edf_entry {
+    int tid;                /* thread of the calling process, from 1 */
+    int hart;               /* hart index, or SCHED_EDF_ANY */
+    struct timespec budget; /* C */
+    struct timespec period; /* T = D */
+    struct timespec offset; /* first release after the set's base */
+};
+
 /* 1003.1b */
 extern int sched_getparam(pid_t __pid, struct sched_param *__parms);
 extern int sched_getscheduler(pid_t __pid);
